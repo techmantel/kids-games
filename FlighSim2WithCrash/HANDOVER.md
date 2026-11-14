@@ -59,6 +59,17 @@ Scripts load in this order and share one global scope (no modules). A `const` at
 6. **Dusk shadows.** At dusk the sun is ~3° up, so real shadows were invisible and the blob shadow was off. Real shadows now need `skyObj.sunDir.y > 0.12`; otherwise the blob shadow is used.
 7. `window.__sim` also exposes `Post` and `sunLight` for render timing.
 
+## 3b. Exterior pass (A330 and 747 looks)
+
+1. **Fuselage sections** (`sectPoint` in `aircraft.js`) can have a taller, narrower upper lobe (`ryT`, `k`). `b747Fn` uses it for the hump, which now grows out of the nose and fairs away ahead of the wing. `bodyGeo` takes `ease` (rings packed toward the nose) and sets normals from the section function, so there is no shading seam at the part joints.
+2. **Skin details follow the surface:** `surfDecal` (titles), `doorFrame` (door outlines, merged per part with `mergeGeos`), `finDecal` (logo leaning with the fin taper). The old flat title decals floated up to 0.5 m off the skin.
+3. **Wings** have a trailing-edge kink (`kink`, `ext` in the wing spec, see `wingChord`). The inner flap ends at the kink so its hinge line stays straight. The kink must fall on a loft station of the inner wing box (0.3375 = 3/4 of the 0.45 split). The 747 has raked tips and flap-track fairings; wings and stabilisers are light grey.
+4. **Engines:** `buildTurbofan` (shared) gives a metal intake lip, core cowl, exhaust plug and an extruded pylon up to the wing.
+5. **Liveries:** Finnair has a white fin with a blue "F" and four door pairs; the 747-8F has no cabin windows (freighter), upper-deck windows, a side cargo door and a gold tail logo. The 747 cockpit eye moved to (0, 3.45, −31.5) to sit inside the new hump.
+6. To look at a model alone, build it with `buildAircraftModel(id)` into a separate `THREE.Scene` and render it to an overlay canvas with a second `WebGLRenderer`; that was much faster than using the game camera.
+
+Verified: all six models build with no errors, calm auto-flight lands the A330 and 747, a 747 crash breaks apart, 747 cockpit view. Not verified: night look of the new titles (they are now lit like the skin instead of self-lit).
+
 ## 4. How to test
 
 There is no Node or Python on this machine. Serve the folder with PowerShell (save as a script and run it in the background):

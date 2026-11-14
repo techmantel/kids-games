@@ -24,19 +24,20 @@ const hexRGB = (h) => [((h >> 16) & 255) / 255, ((h >> 8) & 255) / 255, (h & 255
 function buildGeneric(spec) {
   const cfg = spec.cfg, L = spec.len, R = spec.R, z0 = -L / 2, z1 = L / 2, col = spec.colors;
   const root = new THREE.Group();
-  const white = mat(col.body), tailM = mat(col.tail), grey = mat(0xa6abb2), steel = mat(0x80868d), tyre = mat(0x17181a, { shininess: 5 }), hub = mat(0xb5bac0), dark = mat(0x0b0d10, { shininess: 120 });
+  const white = mat(col.body), wingM = mat(col.wing || col.body), tailM = mat(col.tail), grey = mat(0xa6abb2), steel = mat(0x80868d), tyre = mat(0x17181a, { shininess: 5 }), hub = mat(0xb5bac0), dark = mat(0x0b0d10, { shininess: 120 });
   const body = mat(0xffffff);
   const bodyC = hexRGB(col.body), bellyC = hexRGB(col.belly || 0xbcc0c6);
-  const fn = (z) => {
+  const fn = spec.fn || ((z) => {
     let r = R, yc = 0; const zn = z0 + spec.noseLen, zt = z1 - spec.tailLen;
     if (z < zn) { const u = Math.max(0, (z - z0) / spec.noseLen); r = R * Math.pow(Math.max(0, 1 - Math.pow(1 - u, 2.3)), 0.55); yc = -(spec.noseDroop || 0.2) * Math.pow(1 - u, 1.6); }
     else if (z > zt) { const u = (z - zt) / spec.tailLen; r = R * (1 - 0.84 * Math.pow(u, 1.5)); yc = spec.tailUp * u * u; }
     return { r, ry: r, yc };
-  };
-  const colorFn = (z, x, y, s) => (z < z0 + 0.04 * L ? [0.3, 0.32, 0.35] : (y - s.yc < -0.6 * s.ry ? bellyC : bodyC));
+  });
+  const colorFn = (z, x, y, s) => (spec.radome !== false && z < z0 + 0.04 * L ? [0.3, 0.32, 0.35] : (y - s.yc < -(spec.bellyLine || 0.6) * s.ry ? bellyC : bodyC));
   const zN = z0 + L * 0.27, zT = z0 + L * 0.62;
   const nose = Part('nose', 0, 0, (z0 + zN) / 2, spec.m.nose), mid = Part('mid', 0, 0, (zN + zT) / 2, spec.m.mid, true), aft = Part('aft', 0, 0, (zT + z1) / 2, spec.m.aft);
-  const w = spec.wing, wing = { x0: w.x0, half: w.half, c0: w.c0, c1: w.c1, sweep: w.sweep, t0: w.t0, t1: w.t1, dih: w.dih, twist: w.twist || -0.04, camber: w.camber === undefined ? 0.022 : w.camber };
+  const partAt = (z) => (z < zN ? nose : z < zT ? mid : aft);
+  const w = spec.wing, wing = { x0: w.x0, half: w.half, c0: w.c0, c1: w.c1, ext: w.ext, kink: w.kink, sweep: w.sweep, t0: w.t0, t1: w.t1, dih: w.dih, twist: w.twist || -0.04, camber: w.camber === undefined ? 0.022 : w.camber };
   const wc = (t) => ({ x: w.x0 + w.half * t, y: w.y + w.dih * t, z: w.z0 + w.sweep * t + (w.c0 + (w.c1 - w.c0) * t) * 0.5 });
   const a = wc(0.22), b = wc(0.72);
   const wRi = Part('wingRi', a.x, a.y, a.z, spec.m.wi, true), wRo = Part('wingRo', b.x, b.y, b.z, spec.m.wo, true);
@@ -46,33 +47,48 @@ function buildGeneric(spec) {
   for (const p of parts) root.add(p.group);
   const at0 = (part, mesh) => { mesh.position.set(-part.cx, -part.cy, -part.cz); part.group.add(mesh); return mesh; };
 
-  at0(nose, bodyMesh(fn, z0, zN, 18, 36, { color: colorFn }, body));
-  at0(mid, bodyMesh(fn, zN, zT, 8, 36, { color: colorFn }, body));
+  at0(nose, bodyMesh(fn, z0, zN, 26, 36, { color: colorFn, ease: 1.7 }, body));
+  at0(mid, bodyMesh(fn, zN, zT, spec.fn ? 16 : 8, 36, { color: colorFn }, body));
   at0(aft, bodyMesh(fn, zT, z1, 14, 36, { color: colorFn }, body));
-  if (spec.hump) { const h = spec.hump; put(nose, ellip(h.w, h.h, h.l, white, 24), 0, R * 0.9, h.z); }
   // cockpit windows
   const wz = z0 + spec.noseLen * 0.62;
-  for (const [t0, t1] of [[-0.7, -0.24], [-0.19, 0.19], [0.24, 0.7]]) at0(nose, new THREE.Mesh(bodyGeo(fn, wz - L * 0.016, wz + L * 0.012, 3, 4, { th0: t0, th1: t1, scale: 1.008 }), dark));
-  for (const sd of [-1, 1]) at0(nose, new THREE.Mesh(bodyGeo(fn, wz + L * 0.013, wz + L * 0.034, 3, 3, { th0: sd * 0.95, th1: sd * 1.2, scale: 1.008 }), dark));
-  // cabin windows (glow at night) and doors
+  const cw = spec.cockpitWin || { a: wz - L * 0.016, b: wz + L * 0.012, front: [[-0.7, -0.24], [-0.19, 0.19], [0.24, 0.7]], c: wz + L * 0.013, d: wz + L * 0.034, side: [0.95, 1.2] };
+  for (const [t0, t1] of cw.front) at0(nose, new THREE.Mesh(bodyGeo(fn, cw.a, cw.b, 4, 4, { th0: t0, th1: t1, scale: 1.008 }), dark));
+  for (const sd of [-1, 1]) at0(nose, new THREE.Mesh(skinPatch(fn, cw.c, cw.d, cw.side[0], cw.side[1], sd, 3, 3, 1.008), dark));
+  // cabin windows (glow at night) and door outlines. Door: [z, width, y0, y1, side (0 = both), plain]
   const win = windowMat(), wy = R * 0.27;
-  const zs = []; for (let z = z0 + spec.noseLen * 0.9; z < z1 - spec.tailLen * 0.7; z += spec.winStep || 1.05) zs.push(z);
-  windowRows(nose, zs.filter(z => z < zN), fn, wy, win); windowRows(mid, zs.filter(z => z >= zN && z < zT), fn, wy, win); windowRows(aft, zs.filter(z => z >= zT), fn, wy, win);
-  for (const [part, z] of (spec.doors || [])) for (const sd of [-1, 1]) {
-    const s = fn(z); put(part === 'n' ? nose : part === 'm' ? mid : aft, box(0.07, R * 0.7, 1.1, mat(0x1d2024)), sd * (Math.sqrt(s.r * s.r - 0.09) + 0.01), s.yc + 0.1 * R, z);
+  const doors = (spec.doors || []).map(d => (typeof d[0] === 'string' ? [d[1], 0.5 * R, -0.28 * R, 0.42 * R, 0] : d));
+  if (spec.windows !== false) {
+    const zs = []; for (let z = z0 + spec.noseLen * 0.9; z < z1 - spec.tailLen * 0.7; z += spec.winStep || 1.05) if (!doors.some(d => Math.abs(z - d[0]) < d[1] / 2 + 0.3)) zs.push(z);
+    windowRows(nose, zs.filter(z => z < zN), fn, wy, win); windowRows(mid, zs.filter(z => z >= zN && z < zT), fn, wy, win); windowRows(aft, zs.filter(z => z >= zT), fn, wy, win);
   }
-  // livery
+  if (spec.upperWin) windowRows(nose, spec.upperWin.z, fn, spec.upperWin.y, win);
+  for (const part of [nose, mid, aft]) {
+    const gs = [];
+    for (const d of doors) if (partAt(d[0]) === part) for (const sd of [-1, 1]) if (!d[4] || d[4] === sd) gs.push(...doorFrame(fn, d[0], d[1], d[2], d[3], sd, d[5]));
+    if (gs.length) at0(part, new THREE.Mesh(mergeGeos(gs), frameMat()));
+  }
+  // livery: titles wrapped onto the skin above the window line
   if (spec.text) {
-    const tx = textTexture(spec.text, 1024, 200, col.text, 'bold 150px "Segoe UI", Arial, sans-serif');
-    for (const sd of [1, -1]) { const d = decal(tx, spec.textW, spec.textW * 0.195); d.rotation.y = sd * Math.PI / 2; put(mid, d, sd * (R + 0.03), R * 0.55, spec.textZ); }
+    const tt = titleTexture(spec.text, col.text, 'bold 160px "Segoe UI", Arial, sans-serif', 8), ta = spec.textTh ? spec.textTh[0] : 0.45, tb = spec.textTh ? spec.textTh[1] : 1.08;
+    for (const sd of [1, -1]) at0(partAt(spec.textZ), surfDecal(fn, spec.textZ, (tb - ta) * R * tt.aspect, ta, tb, sd, tt.tex));
   }
-  put(mid, ellip(R * 0.9, R * 0.28, L * 0.12, mat(col.belly || 0xa6abb2), 14), 0, -R * 0.78, w.z0 + w.c0 * 0.4);
+  put(mid, ellip(R * 0.9, R * 0.28, L * 0.12, mat(col.belly || 0xa6abb2), 14), 0, -R * 0.78, w.z0 + (w.c0 + (w.ext || 0)) * 0.4);
   // wings
-  const surf = newSurf();
+  const surf = newSurf(), rk = spec.raked;
   for (const [pi, po, s] of [[wRi, wRo, 1], [wLi, wLo, -1]]) {
-    buildWingHalf(wing, white, pi, po, s, w.y, w.z0, surf);
+    buildWingHalf(wing, wingM, pi, po, s, w.y, w.z0, surf);
+    for (const t of (spec.canoes || [])) {   // flap-track fairings
+      const th = w.t0 + (w.t1 - w.t0) * t;
+      put(t < 0.45 ? pi : po, ellip(0.07 * R, 0.085 * R, 0.8 * R, wingM, 10), s * (w.x0 + w.half * t), w.y + w.dih * t - th * 0.42 - 0.04 * R, w.z0 + w.sweep * t + wingChord(wing, t) * 0.86);
+    }
+    if (rk) {   // raked wingtip
+      const g = new THREE.Group(); g.scale.x = s;
+      g.add(loftWing({ x0: 0, half: rk.half, c0: w.c1, c1: rk.c1, sweep: rk.sweep, t0: w.t1, t1: 0.1, dih: rk.dih, twist: 0, camber: 0.015 }, wingM, 0, 1, 3));
+      put(po, g, s * (w.x0 + w.half), w.y + w.dih, w.z0 + w.sweep);
+    }
     const ml = new THREE.Mesh(new THREE.SphereGeometry(0.2 + R * 0.05, 8, 6), new THREE.MeshBasicMaterial({ color: s > 0 ? 0x22ff55 : 0xff2222 }));
-    put(po, ml, s * (w.x0 + w.half + 0.1), w.y + w.dih + 0.2, w.z0 + w.sweep + 0.6);
+    put(po, ml, s * (w.x0 + w.half + (rk ? rk.half : 0) + 0.1), w.y + w.dih + (rk ? rk.dih : 0) + 0.2, w.z0 + w.sweep + (rk ? rk.sweep : 0) + 0.6);
     const gs = glowSprite(s > 0 ? 0x22ff55 : 0xff3030, 2.4 + R * 0.5); ml.add(gs);
     if (spec.fence) { const g = new THREE.Group(); g.scale.x = s; const wl = loftWing({ x0: 0, half: spec.fence, c0: w.c1 * 0.9, c1: w.c1 * 0.4, sweep: 1.4, t0: 0.2, t1: 0.1, dih: 0, camber: 0 }, white, 0, 1, 2); wl.rotation.z = 1.4; g.add(wl); put(po, g, s * (w.x0 + w.half), w.y + w.dih + 0.05, w.z0 + w.sweep + 0.2); }
   }
@@ -80,19 +96,18 @@ function buildGeneric(spec) {
   const f = spec.fin;
   buildFin({ x0: 0, half: f.half, c0: f.c0, c1: f.c1, sweep: f.sweep, t0: f.t0, t1: f.t1, dih: 0, camber: 0 }, tailM, aft, f.y, f.z0, surf);
   if (spec.logo) {
-    const lt = canvasTex(256, 256, spec.logo), lm = [1, -1];
-    for (const sd of lm) { const d = decal(lt, f.half * 0.52, f.half * 0.52); d.rotation.y = sd * Math.PI / 2; put(aft, d, sd * 0.45, f.y + f.half * 0.5, f.z0 + f.sweep * 0.5 + f.c0 * 0.45); }
+    const lt = canvasTex(256, 256, spec.logo);
+    for (const sd of [1, -1]) finDecal(aft, lt, f.half * 0.52, f, f.y + f.half * 0.5, f.z0 + f.sweep * 0.5 + f.c0 * 0.4, sd);
   }
   const st = spec.stab;
-  for (const sd of [1, -1]) buildStabHalf({ x0: st.x0, half: st.half, c0: st.c0, c1: st.c1, sweep: st.sweep, t0: st.t0, t1: st.t1, dih: st.dih || 0, camber: 0 }, white, aft, sd, st.y, st.z0, surf);
+  for (const sd of [1, -1]) buildStabHalf({ x0: st.x0, half: st.half, c0: st.c0, c1: st.c1, sweep: st.sweep, t0: st.t0, t1: st.t1, dih: st.dih || 0, camber: 0 }, wingM, aft, sd, st.y, st.z0, surf);
   const strobe = new THREE.Mesh(new THREE.SphereGeometry(0.25, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff }));
   put(aft, strobe, 0, f.y + f.half + 0.3, f.z0 + f.sweep + f.c1 + 0.3); strobe.add(glowSprite(0xffffff, 3.2));
   const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff2020 })); put(mid, beacon, 0, R + 0.1, spec.beaconZ || 0); beacon.add(glowSprite(0xff2a2a, 3));
 
   // engines
-  const fans = [], props = [], fanTex = fanTexture();
-  const prof = [[0.98, -1.5], [1.02, -2.1], [1.06, -2.5], [1.22, -2.64], [1.34, -2.3], [1.42, -1.6], [1.43, -0.4], [1.25, 0.9], [1.02, 1.8], [0.9, 1.95], [0.82, 2.2], [0.6, 2.9], [0.22, 3.5], [0.0, 3.6]];
-  const lipC = hexRGB(col.lip || col.tail), cowl = hexRGB(col.body);
+  const fans = [], props = [];
+  const cowl = hexRGB(col.body);
   const pprof = [[0.55, -3.0], [0.8, -2.6], [0.93, -1.6], [0.95, 0.4], [0.82, 1.9], [0.5, 2.9], [0.12, 3.4], [0.0, 3.5]];
   spec.engines.forEach((e, i) => {
     const part = engs[i];
@@ -110,15 +125,10 @@ function buildGeneric(spec) {
       put(part, pg, e.x, e.y, e.z - 3.0 * s); props.push(pg);
       put(part, box(0.4 * s, 0.9 * s, 3.6 * s, white), e.x, e.y + e.r * 0.9, e.z + 0.2);
     } else {
-      const s = e.r / 1.43, g = lathe(prof.map(p => [p[0] * s, p[1] * s]), 26);
-      colorize(g, (x, y, z) => z < -2.45 * s ? lipC : z > 1.9 * s ? [0.5, 0.53, 0.57] : cowl);
-      put(part, new THREE.Mesh(g, new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 60, side: THREE.DoubleSide, specular: 0x444444 })), e.x, e.y, e.z);
-      const fg = new THREE.Group();
-      const disc = new THREE.Mesh(new THREE.CircleGeometry(1.0 * s, 28), new THREE.MeshBasicMaterial({ map: fanTex, side: THREE.DoubleSide })); disc.rotation.y = Math.PI; fg.add(disc);
-      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.3 * s, 0.75 * s, 12).rotateX(-Math.PI / 2), mat(0xe8eaed)); sp.position.z = -0.35 * s; fg.add(sp);
-      put(part, fg, e.x, e.y, e.z - 1.5 * s); fans.push(fg);
-      if (e.type === 'fan') put(part, box(0.42 * s, 1.5 * s, 4.8 * s, white), e.x, e.y + 1.6 * s, e.z + 0.9 * s);
-      else put(part, box(Math.abs(e.x) - R + 0.2, 0.4 * s, 3.0 * s, white), e.x * 0.5 - Math.sign(e.x) * 0.0 + Math.sign(e.x) * R * 0.5, e.y, e.z + 0.8 * s);
+      const s = e.r / 1.43, et = (Math.abs(e.x) - w.x0) / w.half;
+      if (e.type === 'fan') buildTurbofan(part, e.x, e.y, e.z, e.r, cowl, white, w.z0 + w.sweep * et, w.y + w.dih * et, fans);
+      else buildTurbofan(part, e.x, e.y, e.z, e.r, cowl, white, 0, undefined, fans);
+      if (e.type !== 'fan') put(part, box(Math.abs(e.x) - R + 0.2, 0.4 * s, 3.0 * s, white), e.x * 0.5 - Math.sign(e.x) * 0.0 + Math.sign(e.x) * R * 0.5, e.y, e.z + 0.8 * s);
     }
   });
 
@@ -149,18 +159,35 @@ function buildGeneric(spec) {
 }
 
 // ---- logos drawn on the fin
-const LOGO_ATLAS = (x, w, h) => { x.clearRect(0, 0, w, h); x.strokeStyle = '#fff'; x.lineWidth = 22; x.lineCap = 'round'; x.lineJoin = 'round'; x.beginPath(); x.moveTo(30, 220); x.lineTo(128, 36); x.lineTo(226, 220); x.stroke(); x.beginPath(); x.moveTo(70, 160); x.quadraticCurveTo(128, 120, 190, 160); x.stroke(); };
+const LOGO_ATLAS = (x, w, h) => {   // gold globe held up on an arch
+  x.clearRect(0, 0, w, h); x.strokeStyle = '#e6b53c'; x.lineCap = 'round'; x.lineJoin = 'round';
+  x.lineWidth = 9; x.beginPath(); x.arc(128, 80, 54, 0, 7); x.stroke();
+  x.lineWidth = 5; x.beginPath(); x.ellipse(128, 80, 24, 54, 0, 0, 7); x.stroke(); x.beginPath(); x.moveTo(74, 80); x.lineTo(182, 80); x.stroke();
+  x.beginPath(); x.moveTo(84, 52); x.quadraticCurveTo(128, 64, 172, 52); x.stroke(); x.beginPath(); x.moveTo(84, 108); x.quadraticCurveTo(128, 96, 172, 108); x.stroke();
+  x.lineWidth = 20; x.beginPath(); x.moveTo(40, 236); x.lineTo(128, 150); x.lineTo(216, 236); x.stroke();
+};
+// 747 fuselage: a tall, narrower upper lobe (the hump) grows out of the nose and fairs away ahead of the wing
+function b747Fn(z) {
+  const R = 3.25, U = z + 38.15, sm = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+  let r = R, yc = 0;
+  if (U < 12) { const u = Math.max(0, U / 12); r = R * Math.pow(Math.max(0, 1 - Math.pow(1 - u, 2.2)), 0.52); yc = -0.85 * Math.pow(1 - u, 1.7); }
+  else if (U > 54.3) { const u = (U - 54.3) / 22; r = R * (1 - 0.84 * Math.pow(u, 1.5)); yc = 3.0 * u * u; }
+  const h = sm(1.0, 8.5, U) * (1 - sm(13, 29, U));
+  return { r, ry: r, yc, ryT: r * (1 + 0.52 * h), k: 0.3 * h };
+}
 const LOGO_RING = (x, w, h) => { x.clearRect(0, 0, w, h); x.strokeStyle = '#fff'; x.lineWidth = 18; x.beginPath(); x.arc(128, 128, 96, 0, 7); x.stroke(); x.beginPath(); x.moveTo(60, 180); x.quadraticCurveTo(128, 60, 196, 180); x.stroke(); };
 
 // =====================================================================================================
 const SPEC = {};
 SPEC.b747 = {
-  len: 76.3, R: 3.25, noseLen: 15, tailLen: 22, noseDroop: 0.6, tailUp: 3.0, winStep: 1.15, textW: 15, textZ: -2, beaconZ: -4,
-  hump: { w: 2.25, h: 1.75, l: 14, z: -19.5 },
-  colors: { body: 0xf4f6f8, belly: 0xb0b6bd, tail: 0x12306a, text: '#12306a', lip: 0x12306a },
+  len: 76.3, R: 3.25, noseLen: 15, tailLen: 22, noseDroop: 0.6, tailUp: 3.0, textZ: -8.5, beaconZ: -4,
+  fn: b747Fn, radome: false, bellyLine: 0.72, windows: false,   // freighter: no cabin windows, only the upper deck
+  upperWin: { z: [-28.6, -27.5, -26.4, -25.3], y: 3.45 },
+  cockpitWin: { a: -33.7, b: -32.5, front: [[-0.78, -0.3], [-0.26, -0.02], [0.02, 0.26], [0.3, 0.78]], c: -32.42, d: -31.5, side: [0.62, 0.9] }, textTh: [0.4, 1.13],
+  colors: { body: 0xf4f6f8, wing: 0xc9ced4, belly: 0xb0b6bd, tail: 0x12306a, text: '#12306a', lip: 0x12306a },
   text: 'ATLAS AIR', logo: LOGO_ATLAS,
-  wing: { x0: 3.0, half: 31.2, c0: 15.5, c1: 3.8, sweep: 24, t0: 2.0, t1: 0.5, dih: 3.4, y: -1.6, z0: -8 },
-  fence: 0, // raked tips on the -8
+  wing: { x0: 3.0, half: 28.6, c0: 12.0, c1: 3.6, ext: 3.6, kink: 0.3375, sweep: 21.2, t0: 2.0, t1: 0.5, dih: 3.1, y: -1.6, z0: -8 },
+  raked: { half: 2.6, c1: 0.9, sweep: 4.0, dih: 0.4 }, canoes: [0.13, 0.27, 0.53, 0.68],
   fin: { half: 14, c0: 15, c1: 5.5, sweep: 11, t0: 0.9, t1: 0.35, y: 2.6, z0: 17 },
   stab: { x0: 1.0, half: 11.5, c0: 9, c1: 3.0, sweep: 9, t0: 0.6, t1: 0.2, dih: 1.6, y: 1.4, z0: 26.5 },
   engines: [
@@ -168,7 +195,7 @@ SPEC.b747 = {
     { x: -25.0, y: -1.5, z: 5.2, r: 1.35, type: 'fan' }, { x: 25.0, y: -1.5, z: 5.2, r: 1.35, type: 'fan' }
   ],
   gear: { noseZ: -27.5, mains: [[-5.8, 2], [5.8, 2], [-2.4, 5.5], [2.4, 5.5]], gy: -5.8, wr: 0.62, rows: 2, noseWheels: 2 },
-  doors: [['n', -20], ['m', -2.5], ['m', 12], ['a', 24]],
+  doors: [[-29.6, 1.1, -0.9, 1.1, 0], [15.5, 3.4, -0.9, 2.2, -1, true]],   // crew doors, side cargo door
   m: { nose: 30000, mid: 88000, aft: 26000, wi: 36000, wo: 14000, eng: 9000 }
 };
 SPEC.b737 = {
@@ -221,7 +248,7 @@ AIRCRAFT.b747 = {
   Ix: 1.1e8, Iy: 1.1e8, Iz: 1.5e7,
   vmo: 365, vfe: [365, 230, 205, 185], vle: 270,
   cruiseV: 100, vApp: 77,
-  cam: { dist: 110, h: 27 }, cockpit: V3(0, 3.7, -34),
+  cam: { dist: 110, h: 27 }, cockpit: V3(0, 3.45, -31.5),
   rotate: '≈ 150 kt', approach: '≈ 155 kt', tailWarn: 9.5,
   blast: { type: 'jet', pts: [V3(-11.8, -3.0, -1.5), V3(11.8, -3.0, -1.5), V3(-25, -1.5, 8.5), V3(25, -1.5, 8.5)] },
   debris: { skin: [0xf4f6f8, 0xdfe3e8, 0xf4f6f8, 0x12306a, 0xb0b6bd], cargo: [0xa0763c, 0xc58a45, 0x6b4f2a, 0x8c8f93, 0xd2b078] },
