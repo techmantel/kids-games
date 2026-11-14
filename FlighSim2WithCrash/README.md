@@ -10,7 +10,9 @@ Open `index.html` in Chrome, Edge or Firefox. No server or install is needed, si
 
 - **Weather:** Summer or Winter (press `T` in flight). In winter the world is snowy, snow falls, braking and steering grip are reduced, and the engines blast snow behind them.
 - **Time of day:** Day, Dusk or Night (press `N` in flight). Night has stars and a moon, lit windows (random), street lights and moving car headlights in the town, a lit terminal, tower and hangars, runway, taxiway and approach lights, apron floodlights, lit cabin windows and nav-light glows on aircraft, and a landing-light pool ahead of your aircraft.
-- **Auto-flight:** automatic takeoff, climb, left-hand circuit, ILS-style approach, landing and stop. Press `X` to switch it on or off in flight, or touch the stick keys to take over. `C` picks the camera during auto-flight (Cinematic auto, Chase, Cockpit, Tower, Orbit).
+- **Wind:** Calm, Breeze or Strong, from a random direction each flight, with gusts and some turbulence. The windsock beside the runway shows it, and the HUD shows direction and speed.
+- **Graphics:** High (sun shadows and a glow around lights and fire) or Low (faster, for weak computers).
+- **Auto-flight:** automatic takeoff, climb, left-hand circuit, ILS-style approach, landing and stop. In a crosswind it points the nose into the wind to stay on the centreline, straightens up just before touchdown, and uses reverse thrust on the landing roll. Press `X` to switch it on or off in flight, or touch the stick keys to take over. `C` picks the camera during auto-flight (Cinematic auto, Chase, Cockpit, Tower, Orbit).
 - **Mouse control:** the pointer's offset from the screen centre works as the stick. Press `O` to toggle it in flight. The pointer is a crosshair during flight.
 - **Voice call-outs:** "V one" and "Rotate".
 
@@ -24,7 +26,9 @@ Open `index.html` in Chrome, Edge or Firefox. No server or install is needed, si
 | ↑ / ↓, Shift, mouse wheel, 1–9 | Throttle |
 | Space / B | Wheel brake / parking brake |
 | G | Landing gear |
-| F / V | Flaps down / up |
+| F / V | Flaps down / up (the flaps move slowly) |
+| Hold Z | Reverse thrust (on the ground) |
+| K | Speedbrake / spoilers out / in |
 | X / O | Auto-flight / mouse yoke |
 | T / N | Summer-winter / day-dusk-night |
 | Hold right mouse button | Look around in the current view (springs back on release) |
@@ -72,3 +76,5 @@ Open `index.html` in Chrome, Edge or Firefox. No server or install is needed, si
   - tear the wings off with too many g;
   - fly far over the maximum speed.
 - A gentle gear-up belly landing is survivable.
+- Debris bounces off buildings and can set them on fire. Heavy pieces sink in the sea, light ones float.
+- **Replay:** press Enter or "Watch replay" on the crash screen to see the last seconds before the crash and the break-up in slow motion. Hold the right mouse button to look around, use the wheel to zoom, and press Space or Esc to skip.

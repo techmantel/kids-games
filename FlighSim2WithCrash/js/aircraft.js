@@ -156,9 +156,10 @@ function buildCockpit() {
     _panelTex = new THREE.CanvasTexture(cv);
   }
   const bx = (w, h, d, m, x, y, z, rx, rz) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, y, z); if (rx) b.rotation.x = rx; if (rz) b.rotation.z = rz; g.add(b); return b; };
-  bx(2.7, 0.1, 0.9, dk, 0, -0.34, -0.85);                         // glareshield
-  const pn = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.55), new THREE.MeshBasicMaterial({ map: _panelTex })); pn.position.set(0, -0.66, -0.72); pn.rotation.x = -0.25; g.add(pn);
-  bx(2.7, 0.8, 0.5, dk2, 0, -1.2, -0.55);                         // lower panel / pedestal
+  // everything straight ahead stays beyond the camera near plane (0.6 m) so it is not clipped away
+  bx(2.7, 0.16, 0.45, dk, 0, -0.36, -1.3);                        // glareshield
+  const pn = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.6), new THREE.MeshBasicMaterial({ map: _panelTex })); pn.position.set(0, -0.68, -1.0); pn.rotation.x = -0.25; g.add(pn);
+  bx(2.7, 0.8, 0.5, dk2, 0, -1.4, -0.95);                         // lower panel / pedestal
   bx(0.5, 0.3, 1.2, dk2, 0, -0.95, 0.0);
   bx(0.03, 1.1, 0.03, dk, 0, 0.2, -1.7, -0.25);                   // centre windscreen post
   bx(0.09, 1.1, 0.09, dk, -1.05, 0.2, -1.1, -0.25, 0.2); bx(0.09, 1.1, 0.09, dk, 1.05, 0.2, -1.1, -0.25, -0.2);

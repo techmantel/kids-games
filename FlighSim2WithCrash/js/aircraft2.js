@@ -131,7 +131,8 @@ function buildGeneric(spec) {
     if (wheels.length > 2) g.add(at(box(0.4, 0.25, 3.0 + R * 0.3, steel), 0, -len, 0));
     wheels.forEach(([dx, dz]) => { const wh = wheel(wr, wr * 0.55, tyre, hub); wh.position.set(dx, -len - (nz > 1 ? 0 : 0) , dz); g.add(wh); });
     put(mid, g, x, top, z); gearGroups.push(g);
-    g.userData.swing = x === 0 ? 'x' : -Math.sign(x);
+    // nose leg and body gear (under the fuselage, e.g. 747) fold forward; wing gear folds inward
+    g.userData.swing = Math.abs(x) < R ? 'x' : -Math.sign(x);
     return g;
   };
   const top = -R * 0.55;

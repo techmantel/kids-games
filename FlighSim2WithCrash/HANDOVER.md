@@ -6,9 +6,7 @@ This document is for whoever continues the work (written for a fresh Claude sess
 
 ## 1. Current state
 
-The last committed version is `8224eb4`. On top of it there are **uncommitted changes** in `index.html`, `js/aircraft.js`, `js/aircraft2.js`, `js/crash.js`, `js/fx.js`, `js/main.js`, `js/traffic.js`. They implement one batch of four features (section 3). The game loads without console errors and the smoke tests in section 4 pass. Nothing in this batch has been played by hand.
-
-**First action:** review the diff, then commit it (ask the user first).
+The feature batch in section 3 was committed in `f063154`. A follow-up round (section 3a) worked through next steps 2–5: auto-flight regression, crosswind tracking, a visual pass on surfaces/gear/cockpit, and bloom/shadow tuning. The game loads without console errors and the tests in section 4 pass. Nothing has been played by hand.
 
 ## 2. Files and architecture
 
@@ -39,7 +37,7 @@ Scripts load in this order and share one global scope (no modules). A `const` at
 - Models are split into parts (`nose`, `mid`, `aft`, `wingRi/Ro/Li/Lo`, engines). `parts[1]` must be the mid fuselage (the wreck camera follows it). On a crash each part group is re-parented to the scene and simulated; `model.reset()` re-attaches them.
 - Options persist in `localStorage` under `namorOpts` (`winter`, `tod`, `wind`, `gfx`, `mouse`, `auto`, `voice`). A stale value can make a test start in winter or at night; set `__sim.opts` explicitly in tests.
 
-## 3. What the uncommitted batch adds
+## 3. What the wind / surfaces / replay batch added (`f063154`)
 
 1. **Wind.** Menu setting Calm / Breeze / Strong. `updateWind()` in `main.js` builds a steady wind (weaker near the ground) plus gusts and vertical turbulence from a random direction per flight (`P.windFrom`). Physics uses air-relative velocity. The windsock turns and lifts. Smoke drifts with `WIND`.
 2. **Reverse thrust and speedbrake.** Hold `Z` on the ground for reverse (`P.rev`), `K` toggles the speedbrake (`P.sb`). Ground spoilers still deploy automatically. Auto-flight uses reverse on rollout.
@@ -50,6 +48,16 @@ Scripts load in this order and share one global scope (no modules). A `const` at
 7. **Bloom.** `Post` in `main.js` renders to a multisampled target, extracts brights, blurs at quarter resolution and composites. Strength and threshold follow the night level. Low graphics bypasses it.
 8. **Debris.** Debris collides with building boxes (`Wreck.colliders`), can set buildings alight (`wreck.fires`), sinks in water (light fragments float), and splashes.
 9. **Crash replay.** A flight recorder (`fr`, last 10 s at 30 Hz) plus per-wreck recording (`wreck.rec`, first 14 s; `wreck.events` for explosions). "Watch replay" or `Enter` on the crash screen plays it at 0.4× with an orbit camera (right mouse to look, wheel to zoom, Space/Esc to skip).
+
+## 3a. Follow-up round (regression, crosswind, visual pass, tuning)
+
+1. **Crosswind localiser.** On final, `apUpdate` steers the *ground track* (`trk = atan2(vel.x, -vel.z)`) toward `trkT = clamp(-0.0016 * x, ±0.6)` and converts the track error into a heading target, so the aircraft crabs into the wind with no steady offset. Final-approach bank gain is 2.0 (limit 0.4 rad). No integral term was needed.
+2. **De-crab.** Below 9 m AGL the wings-level law also banks slightly into the drift: `clamp(-vel.x * 0.05 - x * 0.003, ±0.08)`.
+3. **Runway steering (`apSteer`).** Adds lateral-speed damping (`-vel.x * 0.08`) and a rudder feed-forward that cancels weathervaning: `-beta * 1.6 / cfg.rudder`, scaled by `(A / vRef)²` so it does not over-steer the nosewheel at low speed (where beta is large because the wind is a big share of the airflow).
+4. **747 body gear** now folds forward (`swing = 'x'`) instead of inward; the two body legs used to pass through each other. Rule in `buildGeneric`: legs with `|x| < R` fold forward, wing gear folds inward.
+5. **Cockpit clipping.** The camera near plane is 0.6 m. The glareshield and lower panel sat closer than that and were cut away, so the runway showed through a strip at the bottom of the view and the screens were out of view. The front cluster in `buildCockpit` was moved beyond 0.6 m; the screens now show along the bottom edge (partly behind the HUD).
+6. **Dusk shadows.** At dusk the sun is ~3° up, so real shadows were invisible and the blob shadow was off. Real shadows now need `skyObj.sunDir.y > 0.12`; otherwise the blob shadow is used.
+7. `window.__sim` also exposes `Post` and `sunLight` for render timing.
 
 ## 4. How to test
 
@@ -87,41 +95,56 @@ Opening `file://` in the built-in browser pane gives a static snapshot with no s
 
 ```js
 const S = __sim;
-function run(id, wind) {
-  S.opts.auto = true; S.opts.winter = false; S.opts.tod = 'day'; S.opts.wind = wind; S.applyEnv();
+// windFrom (radians, optional) fixes the wind direction: π/2 = from the east (pure crosswind on runway 36)
+function run(id, wind, windFrom, winter) {
+  S.opts.auto = true; S.opts.winter = !!winter; S.opts.tod = 'day'; S.opts.wind = wind; S.applyEnv();
   S.selectAircraft(id); S.restart();
-  let t = 0; while (S.mode === 'flying' && S.AP.on && t < 3000) { S._advance(0.5); t += 0.5; }
-  return { id, wind, mode: S.mode, t, pos: S.P.pos.toArray().map(Math.round), cause: document.getElementById('crashCause').textContent };
+  if (windFrom !== undefined) S.P.windFrom = windFrom;
+  let t = 0, td = null, tko = 0;
+  while (S.mode === 'flying' && S.AP.on && t < 3000) {
+    S._advance(0.25); t += 0.25;
+    if (S.AP.phase === 'roll' || S.AP.phase === 'rotate') tko = Math.max(tko, Math.abs(S.P.pos.x));
+    if (S.AP.phase === 'rollout' && !td) td = S.P.pos.toArray().map(Math.round);
+  }
+  return { id, wind, mode: S.mode, t, takeoffMaxX: +tko.toFixed(1), touchdown: td, pos: S.P.pos.toArray().map(Math.round), cause: document.getElementById('crashCause').textContent };
 }
 JSON.stringify(['a330', 'b747', 'cargo'].map(id => run(id, 'calm')));
+// then e.g. run('b747', 'strong', Math.PI / 2), run('cargo', 'strong', 3 * Math.PI / 2, true)
 ```
 
-A pass is `mode: 'flying'`, a position on the runway (|x| < 22, |z| < 1500) and about 450–550 s.
+A pass is `mode: 'flying'`, a position on the runway (|x| < 22, |z| < 1500) and about 450–580 s. The runway is 45 m wide.
 
-### Verified in this batch
+Results after section 3a (x in metres from the centreline):
+
+| Case | Take-off max \|x\| | Touchdown x | Stop x |
+| --- | --- | --- | --- |
+| Calm, all three | 0 | −2 … 0 | −1 … 0 |
+| Strong, pure crosswind from E and W, all three | 9 – 13 | −6 … 5 | −8 … 9 |
+| Strong head/tail/diagonal, summer and winter; Breeze | 2 – 10 | −4 … 5 | −7 … 6 |
+
+Before 3a, a pure strong crosswind gave touchdown 77–98 m off the centreline and the 747 crashed on the grass.
+
+### Verified
 
 - Page loads with no errors.
-- A330 auto-flight completes in Calm and in Strong wind.
-- Crash into the apron: debris recorded, building fires started, replay starts, shows the pre-crash flight, and returns to the crash screen on skip.
-- Cockpit view shows, with the nose hidden.
+- Auto-flight for all three aircraft: Calm, Breeze, Strong from 8 directions, summer and winter (17 runs, all pass).
+- Control-surface directions on all six models (3 playable + B737, ATR 72, Falcon), measured numerically: flaps down, right aileron up / left down for roll right, elevators up for pull, rudder to +X for right yaw, spoilers up.
+- Gear legs: hidden when fully up, so nothing pokes out at rest. Main legs fold inward, nose and 747 body legs fold forward.
+- Cockpit view of all three: eye position looks right, no clipping straight ahead.
+- Shadows in daylight; blob shadow at dusk; bloom at night and in winter daylight (the washed-out winter look is the lighting and snow, not bloom); Low graphics.
+- Crash (747 hard landing) → replay → skip back to the crash screen.
 
 ### Not verified
 
-- **Auto-flight for the 747 and the cargo plane after this batch** (flap travel and airspeed changes affect them). Run the regression script first.
-- Auto-flight in wind for anything but the A330, and in winter with wind.
-- Whether surfaces deflect the right way on every aircraft (aileron, elevator, rudder signs), and whether hinge gaps or the spoiler panels look right up close.
-- Gear swing direction and whether retracted legs poke out of the fuselage, especially the 747 body gear and the generic nose gear.
+- **Frame rate on a real GPU.** The preview pane throttles the GPU and timings are very noisy: on this machine (Intel UHD, 1024×768) one render measured 3–6 ms without shadows and 5–60 ms with them, for the same scene. Bloom alone adds almost nothing. The shadow pass draws ~84 casters / ~90k triangles near the runway, mostly instanced trees (2,571 cones) and small instanced window boxes. If shadows prove slow on real hardware, the first things to try are not casting from the tiny instanced boxes, and a 1024 px map.
 - Reverse thrust, speedbrake and flap travel by feel.
-- Bloom strength at night and in winter daylight; shadow quality at dusk; frame rate on a real GPU with both on.
+- Hinge gaps and spoiler panels up close.
 - Debris sinking and floating in the sea; replay of a mid-air collision (the other aircraft is back-projected in a straight line before impact).
-- Cockpit placement in the 747 and cargo plane.
-- Low graphics mode.
 - All sound (never heard by the author).
 
 ## 5. Known problems
 
-- **Crosswind landing accuracy.** In Strong wind the A330 auto-flight touched down about 45 m right of the centreline (on the grass) and stopped at x = 16. The localiser law in `apUpdate` (`hdgT = clamp(-0.0012 * x - 0.02 * P.vel.x, …)`) has no wind correction or integral term. Fix this before calling wind finished.
-- The cockpit is basic and its panel sits behind the HUD overlay.
+- The cockpit is basic. Its screens show along the bottom edge and are partly behind the HUD overlay.
 - The A330 is 58 m long; the real aircraft is 63.7 m.
 - AI traffic is kinematic: it never takes off, lands or avoids the player.
 - Auto-flight and the tower camera only work at Namor.
@@ -129,14 +152,10 @@ A pass is `mode: 'flying'`, a position on the runway (|x| < 22, |z| < 1500) and 
 
 ## 6. Suggested next steps
 
-In order:
+Steps 1–5 of the previous list are done (section 3a). What is left:
 
-1. Commit the current batch after a review.
-2. Run the regression script for all three aircraft in Calm, then Strong wind; fix what fails.
-3. Fix the crosswind centreline tracking.
-4. Visual pass on surfaces, gear and cockpit for each aircraft (screenshots with the orbit camera), then fix signs and clipping.
-5. Tune bloom and shadows, and measure frame time (`renderer.info`, `gl.finish()` timing) with them on and off.
-6. Remaining ideas the user has seen but not yet asked for: engine failures, bird strike, tyre burst, fuel; altitude call-outs on approach; gamepad support; landing scores and challenges; auto-flight and tower camera for Alg; volume control; finer terrain and ground textures; AI traffic that takes off and lands.
+1. Have the user play a few flights on their own computer: crosswind landings by hand, reverse thrust and speedbrake, and whether High graphics runs smoothly.
+2. Remaining ideas the user has seen but not yet asked for: engine failures, bird strike, tyre burst, fuel; altitude call-outs on approach; gamepad support; landing scores and challenges; auto-flight and tower camera for Alg; volume control; finer terrain and ground textures; AI traffic that takes off and lands.
 
 ## 7. Working notes
 

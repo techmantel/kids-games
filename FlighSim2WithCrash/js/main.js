@@ -322,7 +322,8 @@
   }
   function apStop(msg) { AP.on = false; AP.phase = 'off'; P.autoBrake = false; P.revCmd = false; if (msg) toast(msg, 3000); }
   function apBearing(x, z) { return Math.atan2(x - P.pos.x, -(z - P.pos.z)); }
-  function apSteer(hdg) { P.inRudder = clamp(-(P.pos.x * 0.01) - wrapPi(hdg) * 3.0, -1, 1); }
+  // ground steering on the runway; the beta term holds rudder against weathervaning in a crosswind
+  function apSteer(hdg) { P.inRudder = clamp(-(P.pos.x * 0.012) - P.vel.x * 0.08 - wrapPi(hdg) * 3.0 - clamp(P.beta, -0.3, 0.3) * 1.6 / cfg.rudder * clamp((P.A / cfg.vRef) ** 2, 0, 1), -1, 1); }
 
   function apUpdate(dt) {
     const c = cfg, V = P.A, GS = P.V, kt = V * KT;     // V = airspeed, GS = ground speed
@@ -366,7 +367,10 @@
       if (Math.hypot(wp.x - P.pos.x, wp.z - P.pos.z) < (AP.wp === 0 ? 1900 : 1500)) { AP.wp++; if (AP.wp >= WPS.length) AP.phase = 'final'; }
     } else if (AP.phase === 'final') {
       const zrem = P.pos.z - 1500, x = P.pos.x;
-      hdgT = clamp(-0.0012 * x - 0.02 * P.vel.x, -0.7, 0.7);
+      // localiser: steer the ground track (not the nose) so the aircraft crabs into a crosswind and stays on the centreline
+      const trk = GS > 20 ? Math.atan2(P.vel.x, -P.vel.z) : hdg;
+      const trkT = clamp(-0.0016 * x, -0.6, 0.6);
+      hdgT = hdg + wrapPi(trkT - trk);
       spdT = c.vApp + clamp((zrem - 3000) / 9000, 0, 1) * 25;
       if (zrem < 13500 && P.flaps < 1) P.flaps = 1;
       if (zrem < 9500 && P.flaps < 2) P.flaps = 2;
@@ -378,7 +382,7 @@
       if (agl < 16) vsT = -(0.45 + agl * 0.1);
       if (P.onGround && agl < 3) { AP.phase = 'rollout'; return; }
     }
-    const bankT = clamp(wrapPi(hdgT - hdg) * 1.4, -0.5, 0.5);
+    const bankT = AP.phase === 'final' ? clamp(wrapPi(hdgT - hdg) * 2.0, -0.4, 0.4) : clamp(wrapPi(hdgT - hdg) * 1.4, -0.5, 0.5);
     P.inRoll = clamp((bankT - bank) * 3, -1, 1);
     P.inPitch = clamp((vsT - vs) * 0.35, -1, 1);
     if (pitch * 57.3 > (agl < 40 ? 10 : 16) && P.inPitch > 0) P.inPitch = 0;
@@ -386,7 +390,7 @@
     P.throttle = fixedThr >= 0 ? fixedThr : clamp(0.3 + 0.032 * vsT + (spdT - V) * 0.05, 0.1, 1);
     if (AP.phase === 'final') { P.throttle = clamp(0.32 + (spdT - V) * 0.06 + (vsT > 0 ? vsT * 0.02 : 0), 0, 1); if (agl < 7) P.throttle = 0; }
     // crosswind landing: kick the nose straight with rudder just before touchdown, wings level
-    if (AP.phase === 'final' && agl < 9) { P.inRudder = clamp(-wrapPi(hdg) * 4, -1, 1); P.inRoll = clamp((clamp(-P.vel.x * 0.02, -0.08, 0.08) - bank) * 3, -1, 1); }
+    if (AP.phase === 'final' && agl < 9) { P.inRudder = clamp(-wrapPi(hdg) * 4, -1, 1); P.inRoll = clamp((clamp(-P.vel.x * 0.05 - P.pos.x * 0.003, -0.08, 0.08) - bank) * 3, -1, 1); }
   }
 
   function apCamera(dt, agl) {
@@ -1144,8 +1148,9 @@
     const sc = renderer.domElement.height / (2 * Math.tan(camera.fov * Math.PI / 360));
     FX.fire.setScale(sc); FX.smoke.setScale(sc); FX.sparks.setScale(sc); FX.blast.setScale(sc); FX.flakes.setScale(sc); GLOW_U.uScale.value = sc;
 
-    // real sun shadows (high graphics, not at night); otherwise a simple blob shadow
-    const shOn = opts.gfx === 'high' && nightLevel < 0.8;
+    // real sun shadows (high graphics, sun well above the horizon); otherwise a simple blob shadow.
+    // At dusk the sun is so low that real shadows are invisible on the ground, so the blob is used then too.
+    const shOn = opts.gfx === 'high' && nightLevel < 0.8 && skyObj.sunDir.y > 0.12;
     sunLight.castShadow = shOn;
     if (shOn) {
       const f = mode === 'crashed' && wreck ? wreckCam.center : mode === 'replay' && replay ? replay.center : P.pos;
@@ -1187,6 +1192,6 @@
   }
   window.__sim = {
     _advance: advance, renderer, scene, terrain, FX, AP, opts, apStart, apStop, applyEnv, traffic, namor, alg, look, get P() { return P; }, get mode() { return mode; }, crash, keys,
-    startFlight, restart, get wreck() { return wreck; }, camera, get cfg() { return cfg; }, models, vSpeeds, setCam, selectAircraft, colliders
+    startFlight, restart, get wreck() { return wreck; }, camera, get cfg() { return cfg; }, models, vSpeeds, setCam, selectAircraft, colliders, Post, sunLight
   };
 })();
