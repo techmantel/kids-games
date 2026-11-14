@@ -68,9 +68,9 @@ function buildGeneric(spec) {
   }
   put(mid, ellip(R * 0.9, R * 0.28, L * 0.12, mat(col.belly || 0xa6abb2), 14), 0, -R * 0.78, w.z0 + w.c0 * 0.4);
   // wings
+  const surf = newSurf();
   for (const [pi, po, s] of [[wRi, wRo, 1], [wLi, wLo, -1]]) {
-    const m1 = loftWing(wing, white, 0, 0.45, 4); m1.scale.x = s; put(pi, m1, 0, w.y, w.z0);
-    const m2 = loftWing(wing, white, 0.45, 1, 4); m2.scale.x = s; put(po, m2, 0, w.y, w.z0);
+    buildWingHalf(wing, white, pi, po, s, w.y, w.z0, surf);
     const ml = new THREE.Mesh(new THREE.SphereGeometry(0.2 + R * 0.05, 8, 6), new THREE.MeshBasicMaterial({ color: s > 0 ? 0x22ff55 : 0xff2222 }));
     put(po, ml, s * (w.x0 + w.half + 0.1), w.y + w.dih + 0.2, w.z0 + w.sweep + 0.6);
     const gs = glowSprite(s > 0 ? 0x22ff55 : 0xff3030, 2.4 + R * 0.5); ml.add(gs);
@@ -78,14 +78,13 @@ function buildGeneric(spec) {
   }
   // tail
   const f = spec.fin;
-  const fm = loftWing({ x0: 0, half: f.half, c0: f.c0, c1: f.c1, sweep: f.sweep, t0: f.t0, t1: f.t1, dih: 0, camber: 0 }, tailM, 0, 1, 4);
-  fm.rotation.z = Math.PI / 2; put(aft, fm, 0, f.y, f.z0);
+  buildFin({ x0: 0, half: f.half, c0: f.c0, c1: f.c1, sweep: f.sweep, t0: f.t0, t1: f.t1, dih: 0, camber: 0 }, tailM, aft, f.y, f.z0, surf);
   if (spec.logo) {
     const lt = canvasTex(256, 256, spec.logo), lm = [1, -1];
     for (const sd of lm) { const d = decal(lt, f.half * 0.52, f.half * 0.52); d.rotation.y = sd * Math.PI / 2; put(aft, d, sd * 0.45, f.y + f.half * 0.5, f.z0 + f.sweep * 0.5 + f.c0 * 0.45); }
   }
   const st = spec.stab;
-  for (const sd of [1, -1]) { const m = loftWing({ x0: st.x0, half: st.half, c0: st.c0, c1: st.c1, sweep: st.sweep, t0: st.t0, t1: st.t1, dih: st.dih || 0, camber: 0 }, white, 0, 1, 4); m.scale.x = sd; put(aft, m, 0, st.y, st.z0); }
+  for (const sd of [1, -1]) buildStabHalf({ x0: st.x0, half: st.half, c0: st.c0, c1: st.c1, sweep: st.sweep, t0: st.t0, t1: st.t1, dih: st.dih || 0, camber: 0 }, white, aft, sd, st.y, st.z0, surf);
   const strobe = new THREE.Mesh(new THREE.SphereGeometry(0.25, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff }));
   put(aft, strobe, 0, f.y + f.half + 0.3, f.z0 + f.sweep + f.c1 + 0.3); strobe.add(glowSprite(0xffffff, 3.2));
   const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff2020 })); put(mid, beacon, 0, R + 0.1, spec.beaconZ || 0); beacon.add(glowSprite(0xff2a2a, 3));
@@ -131,7 +130,9 @@ function buildGeneric(spec) {
     const nz = wheels.length > 2 ? 2 : 1;
     if (wheels.length > 2) g.add(at(box(0.4, 0.25, 3.0 + R * 0.3, steel), 0, -len, 0));
     wheels.forEach(([dx, dz]) => { const wh = wheel(wr, wr * 0.55, tyre, hub); wh.position.set(dx, -len - (nz > 1 ? 0 : 0) , dz); g.add(wh); });
-    put(mid, g, x, top, z); gearGroups.push(g); return g;
+    put(mid, g, x, top, z); gearGroups.push(g);
+    g.userData.swing = x === 0 ? 'x' : -Math.sign(x);
+    return g;
   };
   const top = -R * 0.55;
   const nw = gr.noseWheels === 2 ? [[-0.32 - R * 0.05, 0], [0.32 + R * 0.05, 0]] : [[0, 0]];
@@ -140,7 +141,7 @@ function buildGeneric(spec) {
     const ws = []; const nrow = gr.rows || 2; for (let r = 0; r < nrow; r++) for (const dx of [-0.6 * gr.wr, 0.6 * gr.wr]) ws.push([dx, (r - (nrow - 1) / 2) * gr.wr * 2.2]);
     mkLeg(x, z, ws.length > 1 ? ws : [[0, 0]], gr.wr, top);
   }
-  const model = finishModel(cfg.id, cfg, root, parts, {});
+  const model = finishModel(cfg.id, cfg, root, parts, { surf });
   model.gearGroups.push(...gearGroups); model.fans = fans; model.props = props; model.rideH = -gy;
   model.blinkers.push({ mesh: strobe, period: 1.2, on: 0.1, phase: Math.random() }, { mesh: beacon, period: 1.0, on: 0.12, phase: 0.3 });
   return model;

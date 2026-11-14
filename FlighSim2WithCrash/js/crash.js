@@ -58,6 +58,10 @@ class Wreck {
     const speed = P.vel.length();
     this.speed = speed;
     this.inAir = !!info.inAir;
+    // buildings close enough for debris to hit, building fires, and the replay recording
+    this.near = (Wreck.colliders || []).filter(c => P.pos.x > c.minX - 900 && P.pos.x < c.maxX + 900 && P.pos.z > c.minZ - 900 && P.pos.z < c.maxZ + 900);
+    this.fires = []; this.rec = []; this.events = []; this.recT = 0; this.replaying = false; this.intact = false; this.evIdx = 0;
+    this.start = { pos: P.pos.clone(), quat: P.quat.clone(), vel: P.vel.clone() };
     FragPool.build(model.cfg);
     const wWorld = P.w.clone().applyQuaternion(P.quat);
     model.root.updateMatrixWorld(true);
@@ -167,6 +171,90 @@ class Wreck {
     F.light.intensity = Math.max(F.light.intensity, 7 * Math.min(size, 2));
     this.flash = Math.max(this.flash, Math.min(0.8, 0.25 + size * 0.2) * (60 / (60 + this.dist(pos) * 0.3)));
     Sound.boom(size, this.dist(pos));
+    if (!this.replaying) this.events.push({ t: this.t, x: pos.x, y: pos.y, z: pos.z, size });
+  }
+
+  // ---- water: splash on entry
+  splash(b) {
+    const F = this.FX, n = Math.min(22, 4 + Math.round(b.rad * 2)), sp = Math.min(30, b.v.length());
+    for (let i = 0; i < n; i++) {
+      const r = b.rad * 0.5;
+      F.smoke.emit(b.p.x + rnd(-r, r), WATER_Y + 0.3, b.p.z + rnd(-r, r), rnd(-3, 3), rnd(3, 6 + sp * 0.3), rnd(-3, 3), rnd(1.2, 2.6), 1.5 + r * 0.3, 5 + r * 1.2, COL.snow0, COL.snow1, 0.6);
+    }
+    if (!b.isFrag) Sound.thump(sp * 0.5, this.dist(b.p));
+  }
+  // ---- buildings: push the body out of any collider box it has entered; returns true when resting on a roof
+  hitBuildings(b, h) {
+    const r = Math.min(b.rad * 0.5, 6);
+    for (const c of this.near) {
+      if (b.p.x < c.minX - r || b.p.x > c.maxX + r || b.p.z < c.minZ - r || b.p.z > c.maxZ + r || b.p.y > c.top + r || b.p.y < c.base - 2) continue;
+      const dx0 = b.p.x - (c.minX - r), dx1 = (c.maxX + r) - b.p.x, dz0 = b.p.z - (c.minZ - r), dz1 = (c.maxZ + r) - b.p.z, dy = (c.top + r) - b.p.y;
+      const m = Math.min(dx0, dx1, dz0, dz1, dy);
+      let nx = 0, ny = 0, nz = 0;
+      if (m === dy) ny = 1; else if (m === dx0) nx = -1; else if (m === dx1) nx = 1; else if (m === dz0) nz = -1; else nz = 1;
+      b.p.x += nx * m; b.p.y += ny * m; b.p.z += nz * m;
+      const vn = b.v.x * nx + b.v.y * ny + b.v.z * nz;
+      if (vn < 0) {
+        const e = b.isFrag ? 0.3 : 0.12;
+        b.v.x -= (1 + e) * vn * nx; b.v.y -= (1 + e) * vn * ny; b.v.z -= (1 + e) * vn * nz;
+        b.v.multiplyScalar(0.8); b.w.multiplyScalar(0.7);
+        if (-vn > 8 && b.cool <= 0) {
+          b.cool = 0.3; _t4.copy(b.p); this.impact(b, _t4, -vn);
+          if (!b.isFrag && this.fires.length < 8) this.fires.push({ x: b.p.x, y: Math.min(b.p.y, c.top), z: b.p.z, t: this.t, acc: 0 });
+        }
+      }
+      if (ny === 1) { b.v.x *= 1 - 1.5 * h; b.v.z *= 1 - 1.5 * h; b.w.multiplyScalar(1 - 2 * h); return true; }
+      return false;
+    }
+    return false;
+  }
+
+  // ---- replay support: recorded transforms of every body for the first seconds after the crash
+  record(dt) {
+    this.recT += dt;
+    if (this.t > 14 || this.recT < 1 / 30) return;
+    this.recT = 0;
+    const n = this.bodies.length, a = new Float32Array(n * 7);
+    for (let i = 0; i < n; i++) { const b = this.bodies[i], k = i * 7; a[k] = b.p.x; a[k + 1] = b.p.y; a[k + 2] = b.p.z; a[k + 3] = b.q.x; a[k + 4] = b.q.y; a[k + 5] = b.q.z; a[k + 6] = b.q.w; }
+    this.rec.push({ t: this.t, n, a });
+  }
+  setIntact(on) {
+    if (on === this.intact) return;
+    this.intact = on;
+    if (on) this.model.reset(); else for (let i = 0; i < this.nParts; i++) this.scene.attach(this.bodies[i].part.group);
+  }
+  beginReplay() {
+    const n = this.bodies.length; this.final = new Float32Array(n * 7);
+    for (let i = 0; i < n; i++) { const b = this.bodies[i], k = i * 7; this.final.set([b.p.x, b.p.y, b.p.z, b.q.x, b.q.y, b.q.z, b.q.w], k); }
+    this.replaying = true; this.evIdx = 0;
+  }
+  // show the wreck as it was t seconds after the crash (t < 0: aircraft still intact)
+  showAt(t) {
+    if (t < 0 || !this.rec.length) {
+      this.setIntact(true);
+      for (const f of this.frags) f.mesh.visible = false;
+      return;
+    }
+    this.setIntact(false);
+    const fi = Math.min(this.rec.length - 1, Math.floor(t * 30)), A = this.rec[fi], B = this.rec[Math.min(this.rec.length - 1, fi + 1)];
+    const u = Math.min(1, Math.max(0, t * 30 - fi));
+    for (let i = 0; i < this.bodies.length; i++) {
+      const b = this.bodies[i], k = i * 7;
+      if (i >= A.n) { if (b.mesh) b.mesh.visible = false; continue; }
+      if (b.mesh) b.mesh.visible = true;
+      b.p.set(A.a[k], A.a[k + 1], A.a[k + 2]); b.q.set(A.a[k + 3], A.a[k + 4], A.a[k + 5], A.a[k + 6]);
+      if (i < B.n && u > 0) { b.p.lerp(_t4.set(B.a[k], B.a[k + 1], B.a[k + 2]), u); b.q.slerp(_q1.set(B.a[k + 3], B.a[k + 4], B.a[k + 5], B.a[k + 6]), u); }
+    }
+    while (this.evIdx < this.events.length && this.events[this.evIdx].t <= t) { const e = this.events[this.evIdx++]; this.boom(_t4.set(e.x, e.y, e.z), e.size); }
+  }
+  endReplay() {
+    this.setIntact(false);
+    for (let i = 0; i < this.bodies.length; i++) {
+      const b = this.bodies[i], k = i * 7;
+      if (b.mesh) b.mesh.visible = true;
+      if (k + 6 < this.final.length) { b.p.set(this.final[k], this.final[k + 1], this.final[k + 2]); b.q.set(this.final[k + 3], this.final[k + 4], this.final[k + 5], this.final[k + 6]); }
+    }
+    this.replaying = false;
   }
 
   scorch(x, z, r) {
@@ -188,6 +276,7 @@ class Wreck {
     let n = 0;
     while (this.acc >= H && n++ < 6) { for (let i = 0; i < this.bodies.length; i++) this.stepBody(this.bodies[i], H); this.acc -= H; }
     if (this.acc > H * 6) this.acc = 0;
+    this.record(dt);
     this.emitFire(dt);
     for (const b of this.bodies) {
       if (b.boomAt >= 0 && !b.boomed && this.t >= b.boomAt) { b.boomed = true; this.boom(b.p, 0.5 + Math.min(1.1, this.speed / 80)); }
@@ -205,9 +294,19 @@ class Wreck {
   burn() { return Math.max(0.14, Math.exp(-this.t / 150)); }
 
   emitFire(dt) {
-    const F = this.FX, burn = this.burn();
+    const F = this.FX, burn = this.burn(), wx = WIND.x * 0.7, wz = WIND.z * 0.7;
+    for (const f of this.fires) {       // buildings set alight by the wreckage
+      const k = Math.max(0, 1 - (this.t - f.t) / 90); if (k <= 0) continue;
+      f.acc += k * 45 * dt;
+      while (f.acc >= 1) {
+        f.acc -= 1;
+        F.fire.emit(f.x + rnd(-5, 5), f.y + rnd(-2, 3), f.z + rnd(-5, 5), rnd(-1.5, 1.5), rnd(3, 9), rnd(-1.5, 1.5), rnd(0.6, 1.4), 4, 11, COL.fire0, COL.fire1, 0.45);
+        if (Math.random() < 0.3) F.smoke.emit(f.x + rnd(-5, 5), f.y + 4, f.z + rnd(-5, 5), wx + rnd(-1, 1), rnd(4, 9), wz + rnd(-1, 1), rnd(4.5, 8), 6, 30, COL.smoke0, COL.smoke1, 0.3);
+      }
+    }
     for (const b of this.bodies) {
-      if (b.isFrag && (b.fireSize === 0 || this.t > b.burnEnd)) continue;
+      if (b.fireSize === 0 || (b.mesh && !b.mesh.visible)) continue;
+      if (b.isFrag && this.t > b.burnEnd) continue;
       const moving = !b.sleep;
       const fs = b.fireSize * (b.isFrag ? 1 : burn);
       b.accF += fs * (moving ? 70 : 50) * dt * (0.5 + b.rad / 14);
@@ -223,7 +322,7 @@ class Wreck {
       while (b.accS >= 1) {
         b.accS -= 1;
         F.smoke.emit(b.p.x + rnd(-rr, rr), b.p.y + rr * 0.4, b.p.z + rnd(-rr, rr),
-          vx * 0.5 + rnd(-1, 1) + 2.5, vy * 0.3 + rnd(4, 9), vz * 0.5 + rnd(-1, 1),
+          vx * 0.5 + rnd(-1, 1) + wx, vy * 0.3 + rnd(4, 9), vz * 0.5 + rnd(-1, 1) + wz,
           rnd(4.5, 8), 4 + rr * 0.4, 14 + rr * 1.8, COL.smoke0, COL.smoke1, 0.3);
       }
     }
@@ -238,11 +337,26 @@ class Wreck {
     b.p.addScaledVector(b.v, h);
     const wl = b.w.length();
     if (wl > 1e-5) { _ax.copy(b.w).multiplyScalar(1 / wl); _dq.setFromAxisAngle(_ax, wl * h); b.q.premultiply(_dq).normalize(); }
-    if (b.p.y - b.rad > groundHeight(b.p.x, b.p.z) + 1) { b.rest = 0; return; }   // well above ground: no contact tests
+    // water: heavy parts sink slowly to the sea bed, light fragments float; fires go out
+    const th0 = terrainHeight(b.p.x, b.p.z);
+    if (th0 < WATER_Y - 0.3 && b.p.y - b.rad * 0.25 < WATER_Y) {
+      if (!b.wet) { b.wet = true; b.wetT = 0; this.splash(b); }
+      b.wetT += h;
+      const floats = b.isFrag && b.m < 70;
+      b.v.multiplyScalar(1 - 2.6 * h); b.w.multiplyScalar(1 - 2.2 * h);
+      b.v.y += floats ? (G + (WATER_Y - b.p.y) * 6) * h : G * 0.86 * h;
+      b.fireSize *= 1 - 1.2 * h; if (b.fireSize < 0.03) b.fireSize = 0;
+      if (floats && b.wetT > 5) { b.sleep = true; return; }
+    }
+    if (this.hitBuildings(b, h)) {
+      if (b.v.lengthSq() < 0.3 && b.w.lengthSq() < 0.08) { b.rest += h; if (b.rest > 0.6) { b.sleep = true; b.v.set(0, 0, 0); b.w.set(0, 0, 0); } }
+      return;
+    }
+    if (b.p.y - b.rad > th0 + 1) { b.rest = 0; return; }   // well above ground: no contact tests
     let maxPen = 0, contact = false, sliding = 0;
     for (const pl of b.pts) {
       _pw.copy(pl).applyQuaternion(b.q).add(b.p);
-      const gh = groundHeight(_pw.x, _pw.z);
+      const gh = terrainHeight(_pw.x, _pw.z);
       const pen = gh - _pw.y;
       if (pen <= 0) continue;
       contact = true; if (pen > maxPen) maxPen = pen;

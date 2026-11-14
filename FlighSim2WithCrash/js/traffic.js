@@ -162,7 +162,7 @@ class Traffic {
       v.x += -Math.sin(v.hdg) * sp * dt; v.z += -Math.cos(v.hdg) * sp * dt;
       v.g.position.set(v.af.O.x + v.x, v.af.O.y, v.af.O.z + v.z); v.g.rotation.y = v.hdg;
     }
-    for (const w of this.wrecks) w.update(dt);
+    for (const w of this.wrecks) if (!w.replaying) w.update(dt);
   }
 
   // test player vs every other aircraft; returns the aircraft hit (or null)

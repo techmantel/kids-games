@@ -109,3 +109,5 @@ const COL = {
   grit0: [0.62, 0.55, 0.4], grit1: [0.55, 0.5, 0.4]
 };
 
+
+const WIND = { x: 0, y: 0, z: 0, dir: 0, speed: 0, gust: 0 };   // current wind at the aircraft (m/s, world axes)

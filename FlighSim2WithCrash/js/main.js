@@ -10,7 +10,7 @@
   AIRCRAFT.a330.ride = 4.5; AIRCRAFT.cargo.ride = 4.2; AIRCRAFT.b747.ride = 5.5;
 
   // ---------------------------------------------------------------- options (persisted)
-  const opts = Object.assign({ winter: false, tod: 'day', mouse: false, auto: false, voice: true },
+  const opts = Object.assign({ winter: false, tod: 'day', wind: 'calm', gfx: 'high', mouse: false, auto: false, voice: true },
     (() => { try { return JSON.parse(localStorage.getItem('namorOpts') || '{}'); } catch (e) { return {}; } })());
   const saveOpts = () => { try { localStorage.setItem('namorOpts', JSON.stringify(opts)); } catch (e) { } };
 
@@ -23,6 +23,18 @@
   const hemi = new THREE.HemisphereLight(0xcfe3ff, 0x5a6b45, 0.85); scene.add(hemi);
   const sunLight = new THREE.DirectionalLight(0xfff0d4, 0.95); scene.add(sunLight);
   const moonLight = new THREE.DirectionalLight(0x7f93c8, 0); scene.add(moonLight);
+  // sun shadows: one shadow map that follows the aircraft (or the wreck)
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  sunLight.castShadow = true; scene.add(sunLight.target);
+  sunLight.shadow.mapSize.set(2048, 2048); sunLight.shadow.bias = -0.0006; sunLight.shadow.normalBias = 0.25;
+  { const sc = sunLight.shadow.camera; sc.left = -170; sc.right = 170; sc.top = 170; sc.bottom = -170; sc.near = 50; sc.far = 1400; sc.updateProjectionMatrix(); }
+  function shadowize(root) {
+    root.traverse(o => {
+      if (!o.isMesh) return;
+      const m = Array.isArray(o.material) ? o.material[0] : o.material;
+      if (m && (m.isMeshLambertMaterial || m.isMeshPhongMaterial) && !m.transparent) { o.castShadow = true; o.receiveShadow = true; }
+    });
+  }
 
   const skyObj = buildSky(scene);
   const terrain = new Terrain(scene);
@@ -36,8 +48,11 @@
     const t = new THREE.Mesh(new THREE.CylinderGeometry(12, 12, 16, 20), new THREE.MeshLambertMaterial({ color: 0xe8e8e8 })); t.position.set(-320, 8, z); scene.add(t);
     addCollider(colliders, -332, -308, z - 12, z + 12, 0, 16, 'a fuel tank');
   }
+  // windsock: swings to the wind direction and lifts with wind speed
+  const sockPivot = new THREE.Group(), sockTilt = new THREE.Group();
   { const pole = new THREE.Mesh(new THREE.BoxGeometry(0.5, 10, 0.5), new THREE.MeshLambertMaterial({ color: 0xdddddd })); pole.position.set(55, 5, 1200); scene.add(pole);
-    const sock = new THREE.Mesh(new THREE.ConeGeometry(1.1, 5, 10, 1, true), new THREE.MeshLambertMaterial({ color: 0xff7a1a, side: THREE.DoubleSide })); sock.rotation.z = Math.PI / 2; sock.position.set(58, 9.5, 1200); scene.add(sock); }
+    const sock = new THREE.Mesh(new THREE.ConeGeometry(1.1, 5, 10, 1, true).rotateX(-Math.PI / 2).translate(0, 0, 2.5), new THREE.MeshLambertMaterial({ color: 0xff7a1a, side: THREE.DoubleSide }));
+    sockTilt.add(sock); sockPivot.add(sockTilt); sockPivot.position.set(55, 9.8, 1200); scene.add(sockPivot); }
   const clouds = buildClouds(scene);
 
   const FX = {
@@ -51,7 +66,7 @@
   scene.add(FX.light);
   FX.smoke.points.renderOrder = 1; FX.blast.points.renderOrder = 1; FX.flakes.points.renderOrder = 1;
   FX.fire.points.renderOrder = 2; FX.sparks.points.renderOrder = 3;
-  Wreck.listener = camera.position;
+  Wreck.listener = camera.position; Wreck.colliders = colliders;
 
   const shadow = new THREE.Mesh(new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }));
@@ -64,6 +79,48 @@
   const models = { a330: buildAircraftModel('a330'), b747: buildAircraftModel('b747'), cargo: buildAircraftModel('cargo') };
   for (const k in models) scene.add(models[k].root);
   const traffic = new Traffic(scene, namor, alg, colliders);
+  shadowize(scene);
+  terrain.mesh.castShadow = false; terrain.trees.receiveShadow = false;
+
+  // ---------------------------------------------------------------- post-processing: bloom (lights, fire, sun glints)
+  const Post = (() => {
+    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)), sc = new THREE.Scene(); sc.add(quad);
+    const vs = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+    const mk = (uniforms, fs) => new THREE.ShaderMaterial({ uniforms, vertexShader: vs, fragmentShader: fs, depthTest: false, depthWrite: false });
+    const mBright = mk({ t: { value: null }, thr: { value: 0.8 } }, 'uniform sampler2D t; uniform float thr; varying vec2 vUv; void main(){ vec3 c = texture2D(t, vUv).rgb; float l = max(c.r, max(c.g, c.b)); gl_FragColor = vec4(c * smoothstep(thr, thr + 0.3, l), 1.0); }');
+    const mBlur = mk({ t: { value: null }, d: { value: new THREE.Vector2() } }, `uniform sampler2D t; uniform vec2 d; varying vec2 vUv;
+      void main(){ vec3 c = texture2D(t, vUv).rgb * 0.227;
+        c += (texture2D(t, vUv + d * 1.385).rgb + texture2D(t, vUv - d * 1.385).rgb) * 0.316;
+        c += (texture2D(t, vUv + d * 3.231).rgb + texture2D(t, vUv - d * 3.231).rgb) * 0.0703; gl_FragColor = vec4(c, 1.0); }`);
+    const mFinal = mk({ a: { value: null }, b: { value: null }, s: { value: 0.5 } }, 'uniform sampler2D a; uniform sampler2D b; uniform float s; varying vec2 vUv; void main(){ gl_FragColor = vec4(texture2D(a, vUv).rgb + texture2D(b, vUv).rgb * s, 1.0); }');
+    let main = null, A = null, B = null, W = 0, Hh = 0, ok = true;
+    const v2 = new THREE.Vector2();
+    function size() {
+      renderer.getDrawingBufferSize(v2);
+      if (v2.x === W && v2.y === Hh && main) return;
+      W = v2.x; Hh = v2.y;
+      for (const r of [main, A, B]) if (r) r.dispose();
+      main = renderer.capabilities.isWebGL2 ? new THREE.WebGLMultisampleRenderTarget(W, Hh) : new THREE.WebGLRenderTarget(W, Hh);
+      if (main.isWebGLMultisampleRenderTarget) main.samples = 4;
+      const o = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false };
+      A = new THREE.WebGLRenderTarget(Math.max(2, W >> 2), Math.max(2, Hh >> 2), o); B = new THREE.WebGLRenderTarget(Math.max(2, W >> 2), Math.max(2, Hh >> 2), o);
+    }
+    const pass = (m, target) => { quad.material = m; renderer.setRenderTarget(target); renderer.render(sc, cam); };
+    function render(scn, camr, strength, thr) {
+      if (!ok) { renderer.render(scn, camr); return; }
+      try {
+        size();
+        renderer.setRenderTarget(main); renderer.render(scn, camr);
+        mBright.uniforms.t.value = main.texture; mBright.uniforms.thr.value = thr; pass(mBright, A);
+        for (let i = 0; i < 2; i++) {
+          mBlur.uniforms.t.value = A.texture; mBlur.uniforms.d.value.set((1 + i) / A.width, 0); pass(mBlur, B);
+          mBlur.uniforms.t.value = B.texture; mBlur.uniforms.d.value.set(0, (1 + i) / A.height); pass(mBlur, A);
+        }
+        mFinal.uniforms.a.value = main.texture; mFinal.uniforms.b.value = A.texture; mFinal.uniforms.s.value = strength; pass(mFinal, null);
+      } catch (e) { ok = false; renderer.setRenderTarget(null); renderer.render(scn, camr); }
+    }
+    return { render };
+  })();
 
   // ---------------------------------------------------------------- environment: season + time of day
   const lerp3 = (a, n) => n <= 0.55 ? a[0] + (a[1] - a[0]) * (n / 0.55) : a[1] + (a[2] - a[1]) * ((n - 0.55) / 0.45);
@@ -99,6 +156,22 @@
   const mouse = { x: 0, y: 0 };
   const look = { yaw: 0, pitch: 0, on: false };
   const trail = []; let trailT = 0;
+  const fr = []; let frT = 0;          // flight recorder: last ~10 s of flight for the crash replay
+  let replay = null;
+  const WIND_SPEED = { calm: 0, breeze: 4.5, strong: 9 };
+  const windV = new Vec(), _va = new Vec();
+
+  // wind at the aircraft: steady part (weaker near the ground) + gusts + some vertical turbulence
+  function updateWind() {
+    const base = WIND_SPEED[opts.wind] || 0;
+    if (!base) { windV.set(0, 0, 0); WIND.x = WIND.y = WIND.z = 0; WIND.speed = 0; return; }
+    const agl = Math.max(0, P.pos.y - groundHeight(P.pos.x, P.pos.z)), t = P.time;
+    const sp = base * (0.6 + 0.4 * Math.min(1, agl / 250)), psi = P.windFrom;
+    const g1 = vnoise(t * 0.31, 3.7) - 0.5, g2 = vnoise(t * 0.27, 9.1) - 0.5, g3 = vnoise(t * 0.45, 5.3) - 0.5;
+    const s = sp * (1 + g1 * 0.7), turb = base * 0.45;
+    windV.set(-Math.sin(psi) * s + g2 * turb, agl > 8 ? g3 * turb * 0.7 * Math.min(1, agl / 60) : 0, Math.cos(psi) * s + g1 * turb * 0.5);
+    WIND.x = windV.x; WIND.y = windV.y; WIND.z = windV.z; WIND.speed = s; WIND.dir = psi;
+  }
 
   function newState(id) {
     selected = id;
@@ -108,8 +181,11 @@
       thr: 0, throttle: 0, flaps: 2, gearPos: 1, gearTarget: 1,
       inPitch: 0, inRoll: 0, inRudder: 0, trim: 0.08, assist: true, parkBrake: true, brake: 0, steer: 0, autoBrake: false,
       onGround: true, wheelOn: false, airT: 0, nz: 1, nzAero: 1, alpha: 0, beta: 0, V: 0, CL: 0, time: 0,
-      cs: cfg.contacts.map(() => ({ in: false })), gpws: 0, lastBeep: 0, collT: 0, landed: false, c1: false, c2: false
+      cs: cfg.contacts.map(() => ({ in: false })), gpws: 0, lastBeep: 0, collT: 0, landed: false, c1: false, c2: false,
+      A: 0, flapPos: 2, rev: 0, revCmd: false, sb: 0, sbCmd: false, spoilVis: 0, windFrom: Math.random() * Math.PI * 2
     };
+    fr.length = 0;
+    windV.set(0, 0, 0);
     camQ.copy(P.quat);
     for (const k in models) models[k].root.visible = (k === id);
     model.reset();
@@ -145,7 +221,10 @@
   });
   addEventListener('keyup', e => { keys[e.code] = false; });
   addEventListener('blur', () => { for (const k in keys) keys[k] = false; look.on = false; });
-  addEventListener('wheel', e => { if (mode === 'flying' && !paused && !AP.on) P.throttle = clamp(P.throttle - Math.sign(e.deltaY) * 0.05, 0, 1); }, { passive: true });
+  addEventListener('wheel', e => {
+    if (mode === 'flying' && !paused && !AP.on) P.throttle = clamp(P.throttle - Math.sign(e.deltaY) * 0.05, 0, 1);
+    if (mode === 'replay' && replay) replay.dist = clamp(replay.dist + Math.sign(e.deltaY) * 14, 30, 450);
+  }, { passive: true });
   addEventListener('contextmenu', e => { if (mode !== 'menu') e.preventDefault(); });
   addEventListener('mousedown', e => { if (e.button === 2 && mode !== 'menu') look.on = true; });
   addEventListener('mouseup', e => { if (e.button === 2) look.on = false; });
@@ -163,6 +242,8 @@
       if (k === 'ArrowLeft' || k === 'ArrowRight') selectAircraft(IDS[(IDS.indexOf(selected) + (k === 'ArrowRight' ? 1 : IDS.length - 1)) % IDS.length]);
       return;
     }
+    if (mode === 'replay') { if (k === 'KeyR') restart(); else if (k === 'Escape' || k === 'Space' || k === 'Enter') endReplay(); return; }
+    if (mode === 'crashed' && k === 'Enter') { startReplay(); return; }
     if (k === 'KeyR') { restart(); return; }
     if (k === 'Escape') { showMenu(); return; }
     if (k === 'KeyH') { helpUntil = helpUntil > performance.now() ? 0 : performance.now() + 1e9; updateHelp(); return; }
@@ -186,6 +267,7 @@
     if (k === 'KeyF') { P.flaps = Math.min(3, P.flaps + 1); toast('Flaps ' + P.flaps); }
     if (k === 'KeyV') { P.flaps = Math.max(0, P.flaps - 1); toast('Flaps ' + P.flaps); }
     if (k === 'KeyB') { P.parkBrake = !P.parkBrake; toast(P.parkBrake ? 'Parking brake ON' : 'Parking brake OFF'); }
+    if (k === 'KeyK') { P.sbCmd = !P.sbCmd; toast(P.sbCmd ? 'Speedbrake / spoilers OUT' : 'Speedbrake / spoilers IN'); }
     if (k === 'KeyY') { P.assist = !P.assist; toast(P.assist ? 'Flight assist ON (fly-by-wire)' : 'Flight assist OFF — manual flying, stalls possible'); }
     if (k === 'Comma') P.trim = clamp(P.trim - 0.02, -0.5, 0.5);
     if (k === 'Period') P.trim = clamp(P.trim + 0.02, -0.5, 0.5);
@@ -199,8 +281,9 @@
     const ru = (keys.KeyE || keys.ArrowRight ? 1 : 0) - (keys.KeyQ || keys.ArrowLeft ? 1 : 0);
     if (AP.on) {
       if (pi !== 0 || ro !== 0) apStop('Auto-flight off — you have control');
-      else { apUpdate(dt); P.brake = approach(P.brake, P.autoBrake ? 1 : 0, 6 * dt); P.gearPos = approach(P.gearPos, P.gearTarget, dt / 5); return; }
+      else { apUpdate(dt); P.brake = approach(P.brake, P.autoBrake ? 1 : 0, 6 * dt); systems(dt); return; }
     }
+    P.revCmd = !!keys.KeyZ;
     if (opts.mouse && !look.on) { pi = clamp(pi + stickCurve(mouse.y), -1, 1); ro = clamp(ro + stickCurve(mouse.x), -1, 1); }
     P.inPitch = approach(P.inPitch, pi, (pi !== 0 ? 2.2 : 4) * dt * (opts.mouse ? 2 : 1));
     P.inRoll = approach(P.inRoll, ro, (ro !== 0 ? 2.6 : 4) * dt * (opts.mouse ? 2 : 1));
@@ -209,6 +292,16 @@
     if (keys.ArrowDown || keys.PageDown || keys.Minus || keys.NumpadSubtract) P.throttle = Math.max(0, P.throttle - 0.5 * dt);
     P.brake = approach(P.brake, keys.Space ? 1 : 0, 6 * dt);
     if (P.parkBrake && P.throttle > 0.4) { P.parkBrake = false; toast('Parking brake released'); }
+    systems(dt);
+  }
+  // slow-moving systems: thrust reversers, speedbrake, flap travel, landing gear
+  function systems(dt) {
+    const cmd = P.revCmd && P.wheelOn;
+    if (cmd) P.throttle = 0.75; else if (P.revWas) P.throttle = 0;
+    P.revWas = cmd;
+    P.rev = approach(P.rev, cmd ? 1 : 0, dt * 1.4);
+    P.sb = approach(P.sb, P.sbCmd ? 1 : 0, dt * 1.6);
+    P.flapPos = approach(P.flapPos, P.flaps, dt * 0.5);
     P.gearPos = approach(P.gearPos, P.gearTarget, dt / 5);
   }
 
@@ -227,18 +320,18 @@
     P.assist = true; P.parkBrake = false;
     toast('Auto-flight engaged — sit back and watch  (C = choose camera)', 4000);
   }
-  function apStop(msg) { AP.on = false; AP.phase = 'off'; P.autoBrake = false; if (msg) toast(msg, 3000); }
+  function apStop(msg) { AP.on = false; AP.phase = 'off'; P.autoBrake = false; P.revCmd = false; if (msg) toast(msg, 3000); }
   function apBearing(x, z) { return Math.atan2(x - P.pos.x, -(z - P.pos.z)); }
   function apSteer(hdg) { P.inRudder = clamp(-(P.pos.x * 0.01) - wrapPi(hdg) * 3.0, -1, 1); }
 
   function apUpdate(dt) {
-    const c = cfg, V = P.V, kt = V * KT;
+    const c = cfg, V = P.A, GS = P.V, kt = V * KT;     // V = airspeed, GS = ground speed
     fwdW.set(0, 0, -1).applyQuaternion(P.quat); rW.set(1, 0, 0).applyQuaternion(P.quat);
     const hdg = Math.atan2(fwdW.x, -fwdW.z), pitch = Math.asin(clamp(fwdW.y, -1, 1)), bank = Math.asin(clamp(-rW.y, -1, 1));
     const gh = groundHeight(P.pos.x, P.pos.z), agl = P.pos.y - gh - c.ride, alt = P.pos.y - c.ride, vs = P.vel.y;
     const vsp = vSpeeds(), v2 = vsp.v2 / KT;
     AP.t += dt;
-    P.parkBrake = false; P.autoBrake = false;
+    P.parkBrake = false; P.autoBrake = false; P.revCmd = false; P.sbCmd = false;
     apCamera(dt, agl);
     let vsT = 0, hdgT = hdg, spdT = c.cruiseV, fixedThr = -1;
 
@@ -255,8 +348,8 @@
     }
     if (AP.phase === 'rollout') {
       P.throttle = 0; P.inRoll = 0; apSteer(hdg); P.inPitch = -0.1;
-      P.autoBrake = V > 1.5;
-      if (V < 1.5) { AP.phase = 'done'; P.parkBrake = true; apStop('Landed — auto-flight complete. Press R to fly again.'); }
+      P.autoBrake = GS > 1.5; P.revCmd = GS > 32;
+      if (GS < 1.5) { AP.phase = 'done'; P.parkBrake = true; apStop('Landed — auto-flight complete. Press R to fly again.'); }
       return;
     }
 
@@ -281,7 +374,7 @@
       if (zrem < 10500) P.gearTarget = 1;
       const gs = Math.max(0, zrem) * 0.0559 + 12;
       if (zrem > 12800) vsT = clamp((700 - alt) * 0.1, -6, 6);
-      else vsT = clamp(-V * 0.0559 + (gs - alt) * 0.12, -8, 3);
+      else vsT = clamp(-GS * 0.0559 + (gs - alt) * 0.12, -8, 3);
       if (agl < 16) vsT = -(0.45 + agl * 0.1);
       if (P.onGround && agl < 3) { AP.phase = 'rollout'; return; }
     }
@@ -292,6 +385,8 @@
     P.inRudder = 0;
     P.throttle = fixedThr >= 0 ? fixedThr : clamp(0.3 + 0.032 * vsT + (spdT - V) * 0.05, 0.1, 1);
     if (AP.phase === 'final') { P.throttle = clamp(0.32 + (spdT - V) * 0.06 + (vsT > 0 ? vsT * 0.02 : 0), 0, 1); if (agl < 7) P.throttle = 0; }
+    // crosswind landing: kick the nose straight with rudder just before touchdown, wings level
+    if (AP.phase === 'final' && agl < 9) { P.inRudder = clamp(-wrapPi(hdg) * 4, -1, 1); P.inRoll = clamp((clamp(-P.vel.x * 0.02, -0.08, 0.08) - bank) * 3, -1, 1); }
   }
 
   function apCamera(dt, agl) {
@@ -319,32 +414,35 @@
     const c = cfg, q = P.quat;
     P.time += h;
     qInv.copy(q).invert();
-    const V = P.vel.length(); P.V = V;
-    vb.copy(P.vel).applyQuaternion(qInv);
+    const GS = P.vel.length(); P.V = GS;
+    updateWind();
+    _va.copy(P.vel).sub(windV);
+    const V = _va.length(); P.A = V;       // V = airspeed from here on
+    vb.copy(_va).applyQuaternion(qInv);
     let alpha = 0, beta = 0;
     if (V > 3) { alpha = Math.atan2(-vb.y, Math.max(-vb.z, 0.5)); beta = Math.atan2(vb.x, Math.max(-vb.z, 0.5)); }
     P.alpha = alpha; P.beta = beta;
     fwdW.set(0, 0, -1).applyQuaternion(q); rW.set(1, 0, 0).applyQuaternion(q); uW.set(0, 1, 0).applyQuaternion(q);
     const rho = 1.225 * Math.exp(-Math.max(P.pos.y, 0) / 8500);
     const qd = 0.5 * rho * V * V;
-    const fl = P.flaps;
-    const cl0 = c.cl0 + c.flapCL[fl];
-    const aS = c.alphaS + fl * 0.008;
+    const fp = P.flapPos, fi = Math.min(2, Math.floor(fp)), ff = fp - fi;
+    const cl0 = c.cl0 + c.flapCL[fi] + (c.flapCL[fi + 1] - c.flapCL[fi]) * ff, flapCD = c.flapCD[fi] + (c.flapCD[fi + 1] - c.flapCD[fi]) * ff;
+    const aS = c.alphaS + fp * 0.008;
     let CL;
     if (alpha > aS) CL = Math.max(0.45, cl0 + c.a * aS - (alpha - aS) * 3.0);
     else if (alpha < -aS) CL = Math.min(0, cl0 - c.a * aS + (-aS - alpha) * 3.0);
     else CL = cl0 + c.a * alpha;
-    const spoil = P.wheelOn && P.thr < 0.25;
-    if (spoil) CL *= 0.35;
+    const spoil = P.wheelOn && (P.thr < 0.25 || P.rev > 0.5 || P.sb > 0.5);
+    if (spoil) CL *= 0.35; else CL *= 1 - 0.18 * P.sb;
     P.spoil = spoil;
     P.CL = CL;
     const stalled = Math.abs(alpha) > aS;
-    const CD = c.cd0 + c.k * CL * CL + c.flapCD[fl] + P.gearPos * c.gearDrag + (spoil ? 0.07 : 0) + (stalled ? (Math.abs(alpha) - aS) * 2.0 : 0);
+    const CD = c.cd0 + c.k * CL * CL + flapCD + P.gearPos * c.gearDrag + (spoil ? 0.07 : 0.05 * P.sb) + (stalled ? (Math.abs(alpha) - aS) * 2.0 : 0);
 
     F.set(0, -c.mass * G, 0); tau.set(0, 0, 0);
     aeroF.set(0, 0, 0);
     if (V > 0.5) {
-      vd.copy(P.vel).multiplyScalar(1 / V);
+      vd.copy(_va).multiplyScalar(1 / V);
       liftDir.crossVectors(rW, vd);
       const ll = liftDir.length();
       if (ll > 0.1) aeroF.copy(liftDir).multiplyScalar(qd * c.S * CL / ll);
@@ -354,7 +452,7 @@
     }
     P.thr += clamp(P.throttle - P.thr, -0.9 * h, 0.35 * h);
     const T = P.thr * c.thrust * Math.max(0, 1 - (V / c.vmax) * (V / c.vmax)) * Math.pow(rho / 1.225, 0.75);
-    F.addScaledVector(fwdW, T);
+    F.addScaledVector(fwdW, T * (1 - 1.5 * P.rev));
 
     groundForces(h);
     if (mode !== 'flying') return;
@@ -366,7 +464,7 @@
     if (P.onGround) {
       qT = elev * 0.2 * auth;
     } else if (P.assist) {
-      const gam = V > 20 ? Math.asin(clamp(P.vel.y / V, -1, 1)) : 0;
+      const gam = V > 20 ? Math.asin(clamp(_va.y / V, -1, 1)) : 0;
       const cb = Math.max(0.5, Math.sqrt(Math.max(0, 1 - rW.y * rW.y)));
       const nT = clamp(Math.cos(gam) / cb + elev * (elev > 0 ? 1.6 : 1.2), -0.3, 0.8 * c.gLimit);
       const ar = clamp((nT * c.mass * G / Math.max(qd * c.S, 5e3) - cl0) / c.a, -0.12, 0.9 * aS);
@@ -527,6 +625,7 @@
     mode = 'crashed';
     AP.on = false; AP.phase = 'off';
     syncModel();
+    model.setCockpit(false);
     model.root.updateMatrixWorld(true);
     const speed = P.vel.length();
     wreck = new Wreck(scene, FX, model, P, { inAir });
@@ -544,9 +643,46 @@
 
   function clearFX() { FX.fire.clear(); FX.smoke.clear(); FX.sparks.clear(); FX.blast.clear(); FX.flakes.clear(); FX.light.intensity = 0; }
 
+  // ---------------------------------------------------------------- crash replay (slow motion, free camera)
+  function startReplay() {
+    if (!wreck || mode !== 'crashed') return;
+    const ws = [wreck, ...traffic.wrecks];
+    for (const w of ws) w.beginReplay();
+    clearFX();
+    const pre = Math.min(8, fr.length / 30), dur = wreck.rec.length ? wreck.rec[wreck.rec.length - 1].t : 0;
+    replay = { t: -pre, ws, speed: 0.4, end: Math.min(12, dur), angle: wreckCam.angle, dist: 120, center: new Vec().copy(fr.length ? new Vec().fromArray(fr[Math.max(0, fr.length - 1 - Math.round(pre * 30))].p) : wreck.start.pos) };
+    mode = 'replay';
+    $('crash').classList.add('hidden'); $('replayBar').classList.remove('hidden'); $('flash').style.opacity = 0;
+  }
+  function endReplay() {
+    if (!replay) return;
+    for (const w of replay.ws) w.endReplay();
+    replay = null; mode = 'crashed'; crashT = 10;
+    $('replayBar').classList.add('hidden'); $('crash').classList.remove('hidden');
+  }
+  function updateReplay(dt) {
+    const r = replay, sdt = dt * r.speed;
+    r.t += sdt;
+    if (r.t < 0) {
+      wreck.showAt(-1);
+      const s = fr[clamp(fr.length - 1 + Math.round(r.t * 30), 0, fr.length - 1)];
+      if (s) { model.root.position.fromArray(s.p); model.root.quaternion.fromArray(s.q); model.setGear(s.g); model.setSurf(s.f, s.a, s.e, s.r, s.s); r.center.lerp(model.root.position, Math.min(1, dt * 6)); }
+      for (const w of traffic.wrecks) { w.showAt(-1); w.model.root.position.copy(w.start.pos).addScaledVector(w.start.vel, r.t); w.model.root.quaternion.copy(w.start.quat); }
+    } else {
+      for (const w of r.ws) { w.showAt(r.t); w.emitFire(sdt); w.flash = Math.max(0, w.flash - dt * 1.4); }
+      r.center.lerp(wreck.center.p, Math.min(1, dt * 3));
+      $('flash').style.opacity = wreck.flash;
+    }
+    $('replayTime').textContent = (r.t < 0 ? '−' : '+') + Math.abs(r.t).toFixed(1) + ' s';
+    if (r.t >= r.end) endReplay();
+    return sdt;
+  }
+
   function restart() {
+    if (replay) endReplay();
     if (wreck) { wreck.dispose(); wreck = null; }
     traffic.reset();
+    shadowize(traffic.taxi.model.root);
     clearFX();
     $('crash').classList.add('hidden'); $('flash').style.opacity = 0;
     paused = false; $('paused').classList.add('hidden');
@@ -563,8 +699,10 @@
 
   // ---------------------------------------------------------------- menu
   function showMenu() {
+    if (replay) endReplay();
     if (wreck) { wreck.dispose(); wreck = null; }
     traffic.reset();
+    shadowize(traffic.taxi.model.root);
     clearFX();
     $('crash').classList.add('hidden'); $('hud').classList.add('hidden'); $('flash').style.opacity = 0;
     $('paused').classList.add('hidden'); $('minimap').classList.add('hidden'); $('bigmapWrap').classList.add('hidden'); paused = false;
@@ -584,6 +722,8 @@
   function syncOptUI() {
     $('segSummer').classList.toggle('on', !opts.winter); $('segWinter').classList.toggle('on', opts.winter);
     for (const t of ['day', 'dusk', 'night']) $('seg' + t[0].toUpperCase() + t.slice(1)).classList.toggle('on', opts.tod === t);
+    for (const t of ['calm', 'breeze', 'strong']) $('wind_' + t).classList.toggle('on', opts.wind === t);
+    for (const t of ['high', 'low']) $('gfx_' + t).classList.toggle('on', opts.gfx === t);
     $('optAuto').checked = opts.auto; $('optMouse').checked = opts.mouse; $('optVoice').checked = opts.voice;
     Sound.voiceOn = opts.voice;
     $('yoke').classList.toggle('hidden', !(opts.mouse && mode === 'flying'));
@@ -606,6 +746,9 @@
   $('segSummer').addEventListener('click', () => { opts.winter = false; saveOpts(); applyEnv(); });
   $('segWinter').addEventListener('click', () => { opts.winter = true; saveOpts(); applyEnv(); });
   for (const t of ['day', 'dusk', 'night']) $('seg' + t[0].toUpperCase() + t.slice(1)).addEventListener('click', () => { opts.tod = t; saveOpts(); applyEnv(); });
+  for (const t of ['calm', 'breeze', 'strong']) $('wind_' + t).addEventListener('click', () => { opts.wind = t; saveOpts(); syncOptUI(); });
+  for (const t of ['high', 'low']) $('gfx_' + t).addEventListener('click', () => { opts.gfx = t; saveOpts(); syncOptUI(); });
+  $('replayBtn').addEventListener('click', startReplay);
   $('optAuto').addEventListener('change', e => { opts.auto = e.target.checked; saveOpts(); });
   $('optMouse').addEventListener('change', e => { opts.mouse = e.target.checked; saveOpts(); syncOptUI(); });
   $('optVoice').addEventListener('change', e => { opts.voice = e.target.checked; saveOpts(); syncOptUI(); });
@@ -722,7 +865,7 @@
     let hdg = Math.atan2(fwdW.x, -fwdW.z) * 180 / Math.PI; if (hdg < 0) hdg += 360;
     const gh = groundHeight(P.pos.x, P.pos.z);
     const agl = P.pos.y - gh;
-    const kt = P.V * KT, vsp = vSpeeds();
+    const kt = P.A * KT, vsp = vSpeeds();
     const lowPhase = P.onGround || agl < 300;
     const bugs = (lowPhase && agl < 400 && P.throttle > 0) || P.onGround ? [[vsp.v1, '1', '#3de0ff'], [vsp.vr, 'R', '#3de0ff'], [vsp.v2, '2', '#3de0ff']] : null;
     drawSpeedTape(kt, vsp, bugs, dt);
@@ -734,10 +877,10 @@
     el.flp.textContent = P.flaps;
     el.gear.textContent = P.gearPos > 0.97 ? 'DOWN' : P.gearPos < 0.03 ? 'UP' : 'MOVING';
     el.gear.className = P.gearPos > 0.97 ? 'ok' : P.gearPos < 0.03 ? '' : 'warnc';
-    el.brk.textContent = P.parkBrake ? 'PARK' : P.brake > 0.1 ? 'ON' : 'off';
+    el.brk.textContent = P.rev > 0.5 ? 'REV' : P.parkBrake ? 'PARK' : P.brake > 0.1 ? 'ON' : 'off';
     el.gl.textContent = P.nz.toFixed(1);
     el.acname.textContent = c.name + ' — ' + c.sub;
-    el.assist.textContent = 'Flight assist ' + (P.assist ? 'ON' : 'OFF') + ' · ' + ['Chase', 'Cockpit', 'Tower', 'Orbit'][camMode] + ' cam' + (AP.on && AP.camSel === 0 ? ' (auto)' : '') + ' · ' + (opts.winter ? 'Winter' : 'Summer') + ' ' + opts.tod;
+    el.assist.textContent = 'Flight assist ' + (P.assist ? 'ON' : 'OFF') + ' · ' + ['Chase', 'Cockpit', 'Tower', 'Orbit'][camMode] + ' cam' + (AP.on && AP.camSel === 0 ? ' (auto)' : '') + ' · ' + (opts.winter ? 'Winter' : 'Summer') + ' ' + opts.tod + (WIND.speed > 0.5 ? ' · Wind ' + String(Math.round(((WIND.dir * 57.3) % 360 + 360) % 360)).padStart(3, '0') + '°/' + Math.round(WIND.speed * KT) + ' kt' : '') + ' · GS ' + Math.round(P.V * KT) + ' kt' + (P.sb > 0.5 ? ' · SPEEDBRAKE' : '');
     el.apState.textContent = AP.on ? 'AUTO-FLIGHT: ' + (PHASE_TXT[AP.phase] || '') + '  (X to take over)' : '';
     el.vsp.innerHTML = bugs
       ? '<b style="color:#3de0ff">V1 ' + Math.round(vsp.v1) + '</b> · <b style="color:#3de0ff">VR ' + Math.round(vsp.vr) + '</b> · <b style="color:#3de0ff">V2 ' + Math.round(vsp.v2) + '</b> · VMAX ' + Math.round(vsp.vmax)
@@ -762,8 +905,8 @@
     }
     if (P.onGround && pitch * 57.3 > c.tailWarn && P.V > 20) { w = 'TAIL STRIKE RISK'; red = true; }
     else if (P.gpws === 2) { w = 'PULL UP'; red = true; }
-    else if (!P.onGround && P.alpha > c.alphaS * 0.95 && P.V > 15) { w = 'STALL'; red = true; }
-    else if (!P.onGround && P.assist && P.alpha > c.alphaS * 0.8 && P.V > 15) { w = 'LOW SPEED'; red = true; }
+    else if (!P.onGround && P.alpha > c.alphaS * 0.95 && P.A > 15) { w = 'STALL'; red = true; }
+    else if (!P.onGround && P.assist && P.alpha > c.alphaS * 0.8 && P.A > 15) { w = 'LOW SPEED'; red = true; }
     else if (!P.onGround && kt > vsp.vmax + 4) { w = P.gearPos > 0.05 && kt > c.vle ? 'GEAR OVERSPEED' : 'OVERSPEED'; red = true; }
     else if (P.V > c.vmax * 0.97) { w = 'OVERSPEED'; red = true; }
     else if (P.gpws === 1) { w = 'TERRAIN'; }
@@ -846,6 +989,14 @@
   // ---------------------------------------------------------------- camera
   const _co = new Vec(), _ct = new Vec(), _up = new Vec(), _lq = new Quat(), _le = new THREE.Euler(), UPV = new Vec(0, 1, 0);
   function updateCamera(dt) {
+    if (mode === 'replay' && replay) {
+      const r = replay; r.angle += 0.12 * dt - look.yaw * 0.03;
+      camera.position.set(r.center.x + Math.sin(r.angle) * r.dist, r.center.y + r.dist * 0.2 + look.pitch * r.dist * 0.6, r.center.z + Math.cos(r.angle) * r.dist);
+      const gh = groundHeight(camera.position.x, camera.position.z) + 3;
+      if (camera.position.y < gh) camera.position.y = gh;
+      camera.up.set(0, 1, 0); camera.lookAt(r.center);
+      return;
+    }
     if (mode === 'crashed' && wreck) {
       const f = wreck.center.p;
       wreckCam.center.lerp(f, 1 - Math.exp(-2 * dt));
@@ -901,7 +1052,7 @@
       if (camera.position.y < gh) camera.position.y = gh;
       camera.lookAt(_ct);
     }
-    if (!P.onGround && P.alpha > cfg.alphaS * 0.9 && P.V > 15) {
+    if (!P.onGround && P.alpha > cfg.alphaS * 0.9 && P.A > 15) {
       camera.position.x += rnd(-0.25, 0.25); camera.position.y += rnd(-0.25, 0.25);
     }
   }
@@ -941,6 +1092,12 @@
         model.setGear(P.gearPos);
         updateHUD(dt);
         updateBlast(dt);
+        // moving control surfaces, cockpit interior, flight recorder
+        P.spoilVis += (Math.max(P.sb, P.spoil ? 1 : 0) - P.spoilVis) * Math.min(1, dt * 6);
+        model.setSurf(P.flapPos / 3, P.inRoll, P.inPitch, P.inRudder, P.spoilVis);
+        model.setCockpit(camMode === 1);
+        frT += dt;
+        if (frT >= 1 / 30) { frT = 0; fr.push({ p: P.pos.toArray(), q: P.quat.toArray(), g: P.gearPos, f: P.flapPos / 3, a: P.inRoll, e: P.inPitch, r: P.inRudder, s: P.spoilVis }); if (fr.length > 300) fr.shift(); }
         // collision with other aircraft: both burn
         const hit = traffic.collide(P, cfg);
         if (hit) {
@@ -954,7 +1111,7 @@
       const d = camera.position.distanceTo(P.pos);
       if (lastDist < 0) lastDist = d;
       vrSm += (clamp((lastDist - d) / Math.max(dt, 0.001), -150, 150) - vrSm) * Math.min(1, dt * 5); lastDist = d;
-      Sound.update({ thr: P.thr, V: P.V, onGround: P.onGround, dist: d, cam: camMode, vr: vrSm, active: !paused });
+      Sound.update({ thr: P.thr, V: P.A, onGround: P.onGround, dist: d, cam: camMode, vr: vrSm, active: !paused });
     }
     if (mode === 'crashed' && wreck) {
       crashT += dt;
@@ -962,6 +1119,10 @@
       if (crashT > 2.2) $('crash').classList.remove('hidden');
       $('flash').style.opacity = wreck.flash;
     }
+    let fxDt = dt;
+    if (mode === 'replay' && replay) fxDt = updateReplay(dt);
+    // windsock
+    { const ws = WIND_SPEED[opts.wind] || 0; sockPivot.rotation.y = -P.windFrom; sockTilt.rotation.x = (1 - Math.min(1, ws / 8)) * 1.25 + Math.sin(time * 3) * 0.04 * ws; }
     if (mode !== 'menu') updateFlakes(dt);
     traffic.update(dt, camera.position);
     town.update(dt, camera.position);
@@ -977,15 +1138,23 @@
         for (const f of model.fans) f.rotation.z += dt * (4 + 60 * spin);
       }
     }
-    FX.fire.update(dt); FX.smoke.update(dt); FX.sparks.update(dt); FX.blast.update(dt); FX.flakes.update(dt);
-    if (mode !== 'crashed' && !traffic.wrecks.length) FX.light.intensity = 0;
+    FX.fire.update(fxDt); FX.smoke.update(fxDt); FX.sparks.update(fxDt); FX.blast.update(fxDt); FX.flakes.update(dt);
+    if (mode === 'replay') FX.light.intensity = Math.max(0, FX.light.intensity - dt * 3);
+    else if (mode !== 'crashed' && !traffic.wrecks.length) FX.light.intensity = 0;
     const sc = renderer.domElement.height / (2 * Math.tan(camera.fov * Math.PI / 360));
     FX.fire.setScale(sc); FX.smoke.setScale(sc); FX.sparks.setScale(sc); FX.blast.setScale(sc); FX.flakes.setScale(sc); GLOW_U.uScale.value = sc;
 
-    if (mode !== 'crashed') {
+    // real sun shadows (high graphics, not at night); otherwise a simple blob shadow
+    const shOn = opts.gfx === 'high' && nightLevel < 0.8;
+    sunLight.castShadow = shOn;
+    if (shOn) {
+      const f = mode === 'crashed' && wreck ? wreckCam.center : mode === 'replay' && replay ? replay.center : P.pos;
+      sunLight.target.position.copy(f); sunLight.position.copy(f).addScaledVector(skyObj.sunDir, 600);
+    } else { sunLight.target.position.set(0, 0, 0); sunLight.position.copy(skyObj.sunDir).multiplyScalar(1000); }
+    if (mode === 'flying' || mode === 'menu') {
       const gh = groundHeight(P.pos.x, P.pos.z);
       const alt = Math.max(0, P.pos.y - gh);
-      shadow.visible = nightLevel < 0.9;
+      shadow.visible = nightLevel < 0.9 && !shOn;
       shadow.position.set(P.pos.x, gh + 0.3, P.pos.z);
       fwdW.set(0, 0, -1).applyQuaternion(P.quat);
       shadow.rotation.y = Math.atan2(-fwdW.x, -fwdW.z);
@@ -998,7 +1167,8 @@
     skyObj.sun.position.copy(camera.position).addScaledVector(skyObj.sunDir, 25000);
     skyObj.moon.position.copy(camera.position).addScaledVector(skyObj.moonDir, 25000);
     skyObj.stars.position.copy(camera.position);
-    renderer.render(scene, camera);
+    if (opts.gfx === 'high') Post.render(scene, camera, 0.16 + 0.85 * nightLevel, (opts.winter ? 0.97 : 0.9) - 0.5 * nightLevel);
+    else renderer.render(scene, camera);
   }
   requestAnimationFrame(frame);
 

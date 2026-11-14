@@ -74,6 +74,8 @@
   #bigmap { display: block; width: min(86vh, 86vw, 720px); height: min(86vh, 86vw, 720px); border-radius: 8px; }
   .mapcap { font-size: 12px; color: #aab8c8; text-align: center; margin-top: 6px; }
   body.flying, body.flying canvas { cursor: crosshair; }
+  #replayBar { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: var(--glass); border: 1px solid var(--line); border-radius: 20px; padding: 8px 18px; font-size: 14px; letter-spacing: .04em; z-index: 6; }
+  #replayBar b { color: var(--warn); margin: 0 4px; }
 
   /* crash */
   #flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
@@ -102,7 +104,7 @@
   <div id="help" class="hidden">
     <div><b>W / S</b> pitch &nbsp; <b>A / D</b> roll &nbsp; <b>Q / E</b> rudder &amp; steering</div>
     <div><b>↑ / ↓</b> or <b>Shift</b> / mouse wheel: throttle &nbsp; <b>1–9</b> preset</div>
-    <div><b>Space</b> wheel brake &nbsp; <b>B</b> parking brake</div>
+    <div><b>Space</b> wheel brake &nbsp; <b>B</b> parking brake &nbsp; <b>hold Z</b> reverse thrust &nbsp; <b>K</b> speedbrake</div>
     <div><b>G</b> gear &nbsp; <b>F / V</b> flaps down / up</div>
     <div><b>X</b> auto-flight &nbsp; <b>O</b> mouse yoke &nbsp; <b>T</b> summer / winter &nbsp; <b>N</b> day / dusk / night</div>
     <div><b>Hold right mouse</b> look around &nbsp; <b>C</b> camera (also in auto-flight)</div>
@@ -171,6 +173,10 @@
     <span class="seg"><button id="segSummer" class="on">☀ Summer</button><button id="segWinter">❄ Winter</button></span>
     <span class="lbl">Time</span>
     <span class="seg"><button id="segDay" class="on">Day</button><button id="segDusk">Dusk</button><button id="segNight">☾ Night</button></span>
+    <span class="lbl">Wind</span>
+    <span class="seg"><button id="wind_calm" class="on">Calm</button><button id="wind_breeze">Breeze</button><button id="wind_strong">Strong</button></span>
+    <span class="lbl">Graphics</span>
+    <span class="seg"><button id="gfx_high" class="on">High</button><button id="gfx_low">Low</button></span>
     <label><input type="checkbox" id="optAuto"> Auto-flight (watch take-off, circuit &amp; landing)</label>
     <label><input type="checkbox" id="optMouse"> Mouse control</label>
     <label><input type="checkbox" id="optVoice" checked> Voice call-outs</label>
@@ -183,6 +189,7 @@
 </div>
 
 <div id="flash"></div>
+<div id="replayBar" class="hidden">REPLAY · slow motion <b id="replayTime"></b> · hold right mouse to look · wheel to zoom · Space or Esc to skip</div>
 <div id="crash" class="hidden">
   <div class="box">
     <h2>CRASHED</h2>
@@ -190,6 +197,7 @@
     <div id="crashStats"></div>
     <div class="btns">
       <button class="btn primary" id="againBtn">Try again (R)</button>
+      <button class="btn" id="replayBtn">Watch replay (Enter)</button>
       <button class="btn" id="menuBtn">Change aircraft (M)</button>
     </div>
   </div>

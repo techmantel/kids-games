@@ -34,19 +34,21 @@ function wheel(r, w, m, hub) {
 }
 
 // --- airfoil-lofted wing (right side; mirror with scale.x = -1). Origin = leading edge at the root.
-function airfoilProfile(rt, camber) {
-  const n = 12, top = [], bot = [];
+// ca..cb = chord range (0..1). A partial range gives the fixed front box of a wing or a hinged trailing surface.
+function airfoilProfile(rt, camber, ca, cb) {
+  ca = ca || 0; cb = cb === undefined ? 1 : cb;
+  const part = ca > 0, n = part ? 5 : 12, top = [], bot = [];
   for (let i = 0; i <= n; i++) {
-    const x = (1 + Math.cos(Math.PI * i / n)) / 2;
+    const x = ca + (cb - ca) * (part ? 1 - i / n : (1 + Math.cos(Math.PI * i / n)) / 2);
     const yt = 5 * rt * (0.2969 * Math.sqrt(x) - 0.126 * x - 0.3516 * x * x + 0.2843 * x * x * x - 0.1036 * x * x * x * x);
     const yc = camber * Math.sin(Math.PI * Math.pow(x, 0.8));
     top.push([x, yc + yt]); bot.push([x, yc - yt]);
   }
   const prof = top.slice();
-  for (let i = n - 1; i >= 0; i--) prof.push(bot[i]);
+  for (let i = part ? n : n - 1; i >= 0; i--) prof.push(bot[i]);
   return prof;
 }
-function loftWing(o, m, ta, tb, ns) {
+function loftWing(o, m, ta, tb, ns, ca, cb) {
   ta = ta || 0; tb = tb === undefined ? 1 : tb; ns = ns || 5;
   const verts = [], idx = [];
   let M = 0;
@@ -54,7 +56,7 @@ function loftWing(o, m, ta, tb, ns) {
     const t = ta + (tb - ta) * i / ns;
     const c = o.c0 + (o.c1 - o.c0) * t;
     const rt = (o.t0 + (o.t1 - o.t0) * t) / c;
-    const prof = airfoilProfile(rt, o.camber === undefined ? 0.02 : o.camber);
+    const prof = airfoilProfile(rt, o.camber === undefined ? 0.02 : o.camber, ca, cb);
     const tw = (o.twist || 0) * t, cs = Math.cos(tw), sn = Math.sin(tw);
     const X = o.x0 + t * o.half, Y = t * o.dih, Z = t * o.sweep;
     M = prof.length;
@@ -75,6 +77,96 @@ function loftWing(o, m, ta, tb, ns) {
   g.setIndex(idx); g.computeVertexNormals();
   const mm = m.clone(); mm.side = THREE.DoubleSide;
   return new THREE.Mesh(g, mm);
+}
+
+// --- hinged control surfaces -----------------------------------------------------------------
+const HINGE = 0.72;
+// point on the wing reference surface at span t, chord fraction cf (ignores twist)
+function wingPoint(o, t, cf, lift) {
+  const c = o.c0 + (o.c1 - o.c0) * t, th = o.t0 + (o.t1 - o.t0) * t;
+  return new THREE.Vector3(o.x0 + t * o.half, t * o.dih + (lift || 0) * th, t * o.sweep + cf * c);
+}
+// wraps a mesh (built in wing coordinates) in a pivot whose local X axis is the hinge line A->B
+function hingePivot(mesh, A, B) {
+  const dir = B.clone().sub(A).normalize(), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir), qi = q.clone().invert();
+  const p = mesh.geometry.attributes.position, v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).sub(A).applyQuaternion(qi); p.setXYZ(i, v.x, v.y, v.z); }
+  mesh.geometry.computeVertexNormals();
+  const pivot = new THREE.Group(), inner = new THREE.Group();
+  pivot.position.copy(A); pivot.quaternion.copy(q); pivot.add(inner); inner.add(mesh);
+  pivot.userData.inner = inner;
+  return pivot;
+}
+function hingedSurface(o, m, ta, tb, ca) {
+  return hingePivot(loftWing(o, m, ta, tb, 2, ca, 1), wingPoint(o, ta, ca), wingPoint(o, tb, ca));
+}
+function newSurf() { return { flaps: [], ail: [], elev: [], rud: [], spoil: [] }; }
+// One wing half built into the inner / outer parts: fixed front box, trailing-edge fillers,
+// two flaps, an aileron and a spoiler panel. s = +1 right, -1 left.
+function buildWingHalf(o, m, pi, po, s, wy, wz, surf, lay) {
+  const SPLIT = 0.45;
+  lay = lay || { fin: [0.07, 0.44], fout: [0.47, 0.74], ail: [0.76, 0.96], sp: [0.5, 0.72] };
+  const add = (part, obj) => { const g = new THREE.Group(); g.scale.x = s; g.add(obj); put(part, g, 0, wy, wz); return obj; };
+  add(pi, loftWing(o, m, 0, SPLIT, 4, 0, HINGE)); add(po, loftWing(o, m, SPLIT, 1, 4, 0, HINGE));
+  const fill = (part, a, b) => { if (b - a > 0.004) add(part, loftWing(o, m, a, b, 1, HINGE, 1)); };
+  fill(pi, 0, lay.fin[0]); fill(pi, lay.fin[1], SPLIT); fill(po, SPLIT, lay.fout[0]); fill(po, lay.fout[1], lay.ail[0]); fill(po, lay.ail[1], 1);
+  surf.flaps.push(add(pi, hingedSurface(o, m, lay.fin[0], lay.fin[1], HINGE)).userData.inner);
+  surf.flaps.push(add(po, hingedSurface(o, m, lay.fout[0], lay.fout[1], HINGE)).userData.inner);
+  surf.ail.push({ n: add(po, hingedSurface(o, m, lay.ail[0], lay.ail[1], HINGE)).userData.inner, s });
+  // spoiler: thin panel on the upper surface, hinged along its front edge
+  const A = wingPoint(o, lay.sp[0], 0.55, 0.42), B = wingPoint(o, lay.sp[1], 0.55, 0.42);
+  A.y += 0.022 * (o.c0 + (o.c1 - o.c0) * lay.sp[0]) + 0.03; B.y += 0.022 * (o.c0 + (o.c1 - o.c0) * lay.sp[1]) + 0.03;
+  const len = A.distanceTo(B), dep = 0.15 * (o.c0 + (o.c1 - o.c0) * (lay.sp[0] + lay.sp[1]) / 2);
+  const sg = new THREE.BoxGeometry(len, 0.05, dep); sg.translate(len / 2, 0, dep / 2);
+  const sm = m.clone(); sm.color.multiplyScalar(0.86);
+  const sp = new THREE.Mesh(sg, sm), dir = B.clone().sub(A).normalize();
+  const pv = new THREE.Group(), inn = new THREE.Group(); pv.position.copy(A); pv.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir); pv.add(inn); inn.add(sp);
+  add(po, pv); surf.spoil.push(inn);
+}
+// horizontal stabiliser half with elevator
+function buildStabHalf(o, m, part, s, y, z, surf) {
+  const g = new THREE.Group(); g.scale.x = s;
+  g.add(loftWing(o, m, 0, 1, 4, 0, 0.66));
+  g.add(loftWing(o, m, 0, 0.08, 1, 0.66, 1)); g.add(loftWing(o, m, 0.97, 1, 1, 0.66, 1));
+  const e = hingedSurface(o, m, 0.08, 0.97, 0.66); g.add(e); surf.elev.push(e.userData.inner);
+  put(part, g, 0, y, z);
+}
+// vertical fin with rudder (lofted along +X, then stood up)
+function buildFin(o, m, part, y, z, surf) {
+  const g = new THREE.Group(); g.rotation.z = Math.PI / 2;
+  g.add(loftWing(o, m, 0, 1, 4, 0, 0.66));
+  g.add(loftWing(o, m, 0, 0.06, 1, 0.66, 1)); g.add(loftWing(o, m, 0.95, 1, 1, 0.66, 1));
+  const r = hingedSurface(o, m, 0.06, 0.95, 0.66); g.add(r); surf.rud.push(r.userData.inner);
+  put(part, g, 0, y, z);
+}
+// simple flight-deck interior, shown only in the cockpit camera (eye at the group origin, looking -Z)
+let _panelTex = null;
+function buildCockpit() {
+  const g = new THREE.Group(), dk = new THREE.MeshLambertMaterial({ color: 0x23272d }), dk2 = new THREE.MeshLambertMaterial({ color: 0x3a4048 });
+  if (!_panelTex) {
+    const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 256; const x = cv.getContext('2d');
+    x.fillStyle = '#2b3037'; x.fillRect(0, 0, 1024, 256);
+    const scr = (sx, sy, w, h, kind) => {
+      x.fillStyle = '#05080c'; x.fillRect(sx, sy, w, h); x.strokeStyle = '#59616b'; x.lineWidth = 3; x.strokeRect(sx, sy, w, h);
+      if (kind === 'pfd') { x.fillStyle = '#2d6fb5'; x.fillRect(sx + 20, sy + 14, w - 40, (h - 28) / 2); x.fillStyle = '#7a5a34'; x.fillRect(sx + 20, sy + 14 + (h - 28) / 2, w - 40, (h - 28) / 2); x.strokeStyle = '#ffd23a'; x.beginPath(); x.moveTo(sx + w / 2 - 26, sy + h / 2); x.lineTo(sx + w / 2 + 26, sy + h / 2); x.stroke(); }
+      else if (kind === 'nd') { x.strokeStyle = '#3de0ff'; x.lineWidth = 2; for (const r of [30, 55, 80]) { x.beginPath(); x.arc(sx + w / 2, sy + h - 16, r, Math.PI, 0); x.stroke(); } x.strokeStyle = '#ff4fd8'; x.beginPath(); x.moveTo(sx + w / 2, sy + h - 16); x.lineTo(sx + w / 2 + 14, sy + 20); x.stroke(); }
+      else { x.fillStyle = '#4be08a'; for (let i = 0; i < 4; i++) { x.beginPath(); x.arc(sx + 26 + i * ((w - 52) / 3), sy + 44, 17, 0, 7); x.lineWidth = 3; x.strokeStyle = '#4be08a'; x.stroke(); } x.fillStyle = '#9fb4c9'; for (let i = 0; i < 5; i++) x.fillRect(sx + 14, sy + 78 + i * 13, w - 28 - i * 16, 5); }
+    };
+    scr(40, 40, 170, 176, 'pfd'); scr(226, 40, 170, 176, 'nd'); scr(427, 40, 170, 176, 'eng'); scr(628, 40, 170, 176, 'nd'); scr(814, 40, 170, 176, 'pfd');
+    _panelTex = new THREE.CanvasTexture(cv);
+  }
+  const bx = (w, h, d, m, x, y, z, rx, rz) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, y, z); if (rx) b.rotation.x = rx; if (rz) b.rotation.z = rz; g.add(b); return b; };
+  bx(2.7, 0.1, 0.9, dk, 0, -0.34, -0.85);                         // glareshield
+  const pn = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.55), new THREE.MeshBasicMaterial({ map: _panelTex })); pn.position.set(0, -0.66, -0.72); pn.rotation.x = -0.25; g.add(pn);
+  bx(2.7, 0.8, 0.5, dk2, 0, -1.2, -0.55);                         // lower panel / pedestal
+  bx(0.5, 0.3, 1.2, dk2, 0, -0.95, 0.0);
+  bx(0.03, 1.1, 0.03, dk, 0, 0.2, -1.7, -0.25);                   // centre windscreen post
+  bx(0.09, 1.1, 0.09, dk, -1.05, 0.2, -1.1, -0.25, 0.2); bx(0.09, 1.1, 0.09, dk, 1.05, 0.2, -1.1, -0.25, -0.2);
+  bx(2.9, 0.25, 0.9, dk, 0, 0.78, -0.85);                         // overhead
+  bx(0.12, 0.6, 2.0, dk2, -1.35, -0.55, -0.2); bx(0.12, 0.6, 2.0, dk2, 1.35, -0.55, -0.2);   // side consoles
+  bx(0.09, 1.0, 0.09, dk, -1.38, 0.2, -0.1); bx(0.09, 1.0, 0.09, dk, 1.38, 0.2, -0.1);        // side window posts
+  g.visible = false;
+  return g;
 }
 
 // --- fuselage section lofted from a radius function fn(z) = {r, ry, yc}; optional vertex colours
@@ -165,10 +257,27 @@ function finishModel(id, cfg, root, parts, extra) {
       p.pts.push(new THREE.Vector3(x - o.x, y - o.y, z - o.z));
     p.rad = Math.max(1.5, b.getSize(new THREE.Vector3()).length() / 2);
   }
-  const model = Object.assign({ id, cfg, root, parts, gearGroups: [], props: [], fans: [], blinkers: [] }, extra);
+  const model = Object.assign({ id, cfg, root, parts, gearGroups: [], props: [], fans: [], blinkers: [], surf: newSurf() }, extra);
+  // gear legs swing up (userData.swing: 'x' = nose leg forward, +1 / -1 = main leg inward); others telescope
   model.setGear = function (pos) {
-    for (const g of model.gearGroups) { g.scale.y = Math.max(0.001, pos); g.visible = pos > 0.03; }
+    for (const g of model.gearGroups) {
+      const sw = g.userData.swing, a = (1 - pos) * 1.5;
+      if (sw === 'x') g.rotation.x = a; else if (sw) g.rotation.z = sw * a; else g.scale.y = Math.max(0.001, pos);
+      g.visible = pos > 0.03;
+    }
   };
+  // control surface deflections: flap 0..1, ail / elev / rud -1..1, spoil 0..1
+  model.setSurf = function (flap, ail, elev, rud, spoil) {
+    const S = model.surf;
+    for (const f of S.flaps) f.rotation.x = flap * 0.62;
+    for (const a of S.ail) a.n.rotation.x = -ail * a.s * 0.38;
+    for (const e of S.elev) e.rotation.x = -elev * 0.42;
+    for (const r of S.rud) r.rotation.x = rud * 0.45;
+    for (const s of S.spoil) s.rotation.x = -spoil * 0.85;
+  };
+  // flight deck: hides the nose shell so the view is clear
+  model.cockpit = buildCockpit(); model.cockpit.position.copy(cfg.cockpit || new THREE.Vector3()); root.add(model.cockpit);
+  model.setCockpit = function (on) { model.cockpit.visible = on; if (parts[0].group.parent === root) parts[0].group.visible = !on; else parts[0].group.visible = true; };
   model.reset = function () {
     for (const p of parts) {
       root.add(p.group);
@@ -176,6 +285,7 @@ function finishModel(id, cfg, root, parts, extra) {
       p.group.quaternion.set(0, 0, 0, 1);
     }
     root.visible = true;
+    parts[0].group.visible = true; model.cockpit.visible = false;
     model.setGear(1);
   };
   return model;
@@ -243,10 +353,9 @@ function buildA330() {
 
   // wings (airfoil lofted), split inner/outer
   const wingO = { x0: 2.4, half: 30, c0: 10.8, c1: 3.0, sweep: 15, t0: 1.5, t1: 0.38, dih: 2.4, twist: -0.05, camber: 0.022 };
-  const SPLIT = 0.45;
+  const surf = newSurf();
   for (const [pi, po, s] of [[wRi, wRo, 1], [wLi, wLo, -1]]) {
-    const a = loftWing(wingO, white, 0, SPLIT, 4); a.scale.x = s; put(pi, a, 0, -1.3, -5);
-    const b = loftWing(wingO, white, SPLIT, 1, 4); b.scale.x = s; put(po, b, 0, -1.3, -5);
+    buildWingHalf(wingO, white, pi, po, s, -1.3, -5, surf);
     for (const [t, part] of [[0.2, pi], [0.38, pi], [0.55, po], [0.78, po]]) {   // flap-track fairings
       const c = wingO.c0 + (wingO.c1 - wingO.c0) * t, th = wingO.t0 + (wingO.t1 - wingO.t0) * t;
       put(part, ellip(0.2, 0.2, 1.7, white, 10), s * (wingO.x0 + wingO.half * t), -1.3 + wingO.dih * t - th * 0.5 - 0.1, -5 + wingO.sweep * t + c * 0.92);
@@ -258,27 +367,11 @@ function buildA330() {
     put(po, ml, s * (wingO.x0 + wingO.half + 0.2), -1.3 + wingO.dih + 0.3, -5 + wingO.sweep + 1.0); ml.add(glowSprite(s > 0 ? 0x22ff55 : 0xff3030, 3.4));
   }
 
-  // wing panel lines: inboard / outboard flaps, aileron, spoiler row; overwing exits
-  {
-    const lm = mat(0x59616b);
-    for (const [pi, po, s] of [[wRi, wRo, 1], [wLi, wLo, -1]]) {
-      const line = (part, t0, t1, cf, thick) => {
-        const tm = (t0 + t1) / 2, c = wingO.c0 + (wingO.c1 - wingO.c0) * tm, th = wingO.t0 + (wingO.t1 - wingO.t0) * tm;
-        const len = (t1 - t0) * wingO.half / Math.cos(0.45);
-        const yTop = -1.3 + wingO.dih * tm + 0.3 * th + 0.022 * c * 0.9 * (1 - cf * 0.35);
-        const b = box(len, 0.03, thick || 0.07, lm);
-        b.rotation.y = s * Math.atan(wingO.sweep / wingO.half) * 0.0 + s * -0.22;
-        put(part, b, s * (wingO.x0 + wingO.half * tm), yTop + 0.02, -5 + wingO.sweep * tm + c * cf);
-      };
-      line(pi, 0.06, 0.45, 0.7); line(po, 0.47, 0.9, 0.74); line(po, 0.9, 0.99, 0.8);
-      line(pi, 0.06, 0.45, 0.52); line(po, 0.47, 0.9, 0.55);
-    }
-    for (const sd of [-1, 1]) for (const z of [-0.8, 3.6]) { const sx = a330Fn(z); put(mid, box(0.07, 1.0, 0.7, mat(0x1d2024)), sd * (sx.r + 0.01), 0.35, z); }
-  }
+  // overwing exits
+  for (const sd of [-1, 1]) for (const z of [-0.8, 3.6]) { const sx = a330Fn(z); put(mid, box(0.07, 1.0, 0.7, mat(0x1d2024)), sd * (sx.r + 0.01), 0.35, z); }
 
   // tail
-  const fm = loftWing({ x0: 0, half: 10.5, c0: 11, c1: 4.6, sweep: 6.6, t0: 0.75, t1: 0.3, dih: 0, camber: 0 }, blue, 0, 1, 4);
-  fm.rotation.z = Math.PI / 2; put(aft, fm, 0, 2.1, 14);
+  buildFin({ x0: 0, half: 10.5, c0: 11, c1: 4.6, sweep: 6.6, t0: 0.75, t1: 0.3, dih: 0, camber: 0 }, blue, aft, 2.1, 14, surf);
   put(aft, ellip(0.28, 0.85, 4.2, blue, 10), 0, 3.3, 15.2);
   // tail emblem: white circular mark with three swept "wing" blades, as on the Finnair fin
   const sn = canvasTex(512, 512, (x) => {
@@ -294,14 +387,8 @@ function buildA330() {
   for (const sd of [1, -1]) { const d = decal(sn, 7.4, 7.4); d.rotation.y = sd * Math.PI / 2; put(aft, d, sd * 0.42, 7.4, 21.4); }
   const fw = textTexture('FINNAIR', 512, 120, '#ffffff', 'bold 96px "Segoe UI", Arial, sans-serif');
   for (const sd of [1, -1]) { const d = decal(fw, 7.0, 1.6); d.rotation.y = sd * Math.PI / 2; d.rotation.z = -sd * 0.0; put(aft, d, sd * 0.42, 3.6, 22.6); }
-  // rudder / elevator hinge lines
-  const lineM = mat(0x2a3a5a);
-  for (const sd of [1, -1]) {
-    put(aft, box(0.04, 8.2, 0.06, lineM), sd * 0.4, 6.9, 22.2 + 3.3);
-    const ln = box(10.0, 0.03, 0.05, mat(0x9aa2ac)); ln.rotation.y = -0.4 * sd; put(aft, ln, sd * 6.2, 1.15 + 0.5, 23.6);
-  }
   const stab = { x0: 0.9, half: 11, c0: 6.6, c1: 2.3, sweep: 5.9, t0: 0.55, t1: 0.2, dih: 0.9, camber: 0 };
-  for (const sd of [1, -1]) { const m = loftWing(stab, white, 0, 1, 4); m.scale.x = sd; put(aft, m, 0, 0.9, 19.5); }
+  for (const sd of [1, -1]) buildStabHalf(stab, white, aft, sd, 0.9, 19.5, surf);
   const strobe = new THREE.Mesh(new THREE.SphereGeometry(0.3, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff }));
   put(aft, strobe, 0, 12.7, 26.5); strobe.add(glowSprite(0xffffff, 4));
   put(aft, ellip(0.5, 0.5, 0.9, steel, 10), 0, 0.5, 29);
@@ -337,10 +424,12 @@ function buildA330() {
     g.add(at(box(0.5, 0.3, 3.4, steel), 0, -2.35, 0));
     for (const dx of [-0.34, 0.34]) for (const dz of [-1.15, 1.15]) { const w = wheel(0.55, 0.38, tyre, hub); w.position.set(dx, -2.35, dz); g.add(w); }
     put(mid, g, sx, -1.9, 2);
+    g.userData.swing = -Math.sign(sx);
     mGears.push(g);
   }
+  nGear.userData.swing = 'x';
 
-  const model = finishModel('a330', cfg, root, parts, {});
+  const model = finishModel('a330', cfg, root, parts, { surf });
   model.gearGroups.push(nGear, ...mGears);
   model.fans = fans;
   model.blinkers.push({ mesh: strobe, period: 1.2, on: 0.1, phase: 0 }, { mesh: beaconT, period: 1.0, on: 0.12, phase: 0.3 }, { mesh: beaconB, period: 1.0, on: 0.12, phase: 0.3 });
@@ -400,18 +489,16 @@ function buildCargo() {
 
   // high wing
   const wingO = { x0: 2.8, half: 27, c0: 8.8, c1: 4.4, sweep: 4, t0: 1.5, t1: 0.5, dih: -0.9, twist: -0.04, camber: 0.025 };
-  const SPLIT = 0.45;
+  const surf = newSurf();
   for (const [pi, po, s] of [[wRi, wRo, 1], [wLi, wLo, -1]]) {
-    const a = loftWing(wingO, hull, 0, SPLIT, 4); a.scale.x = s; put(pi, a, 0, 3.4, -6);
-    const b = loftWing(wingO, hull, SPLIT, 1, 4); b.scale.x = s; put(po, b, 0, 3.4, -6);
+    buildWingHalf(wingO, hull, pi, po, s, 3.4, -6, surf);
     const ml = new THREE.Mesh(new THREE.SphereGeometry(0.25, 8, 6), new THREE.MeshBasicMaterial({ color: s > 0 ? 0x22ff55 : 0xff2222 }));
     put(po, ml, s * (wingO.x0 + wingO.half + 0.1), 3.4 + wingO.dih, -6 + wingO.sweep + 1.0);
   }
   // T-tail
-  const fm = loftWing({ x0: 0, half: 9.5, c0: 9, c1: 4, sweep: 6, t0: 0.8, t1: 0.3, dih: 0, camber: 0 }, teal, 0, 1, 4);
-  fm.rotation.z = Math.PI / 2; put(aft, fm, 0, 3.0, 22);
+  buildFin({ x0: 0, half: 9.5, c0: 9, c1: 4, sweep: 6, t0: 0.8, t1: 0.3, dih: 0, camber: 0 }, teal, aft, 3.0, 22, surf);
   const tp = { x0: 0.5, half: 9.5, c0: 5, c1: 2.5, sweep: 3, t0: 0.55, t1: 0.2, dih: 0, camber: 0 };
-  for (const s of [1, -1]) { const m = loftWing(tp, hull, 0, 1, 3); m.scale.x = s; put(aft, m, 0, 12.5, 27.5); }
+  for (const s of [1, -1]) buildStabHalf(tp, hull, aft, s, 12.5, 27.5, surf);
   const strobe = new THREE.Mesh(new THREE.SphereGeometry(0.3, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff }));
   put(aft, strobe, 0, 13.0, 33.6);
 
@@ -451,7 +538,7 @@ function buildCargo() {
   for (const sx of [-0.4, 0.4]) { const w = wheel(0.65, 0.3, tyre, hub); w.position.set(sx, -1.85, 0); nGear.add(w); }
   put(nose, nGear, 0, -2.55, -12);
 
-  const model = finishModel('cargo', cfg, root, parts, {});
+  const model = finishModel('cargo', cfg, root, parts, { surf });
   model.gearGroups.push(nGear, ...gears);
   model.props = props;
   model.blinkers.push({ mesh: strobe, period: 1.2, on: 0.1, phase: 0 }, { mesh: beaconT, period: 1.0, on: 0.12, phase: 0.3 });
