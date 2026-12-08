@@ -13,13 +13,13 @@
   :root {
     --bg: #f4f6fb; --card: #ffffff; --ink: #1f2937; --muted: #6b7280;
     --accent: #4f46e5; --accent-ink: #ffffff; --good: #15803d; --good-bg: #dcfce7;
-    --bad: #b91c1c; --bad-bg: #fee2e2; --line: #e5e7eb; --hl: #fde68a;
+    --bad: #b91c1c; --bad-bg: #fee2e2; --line: #e5e7eb; --hl: #fde68a; --shape: #e0e7ff;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #111827; --card: #1f2937; --ink: #f3f4f6; --muted: #9ca3af;
       --accent: #818cf8; --accent-ink: #111827; --good: #86efac; --good-bg: #14532d;
-      --bad: #fca5a5; --bad-bg: #7f1d1d; --line: #374151; --hl: #854d0e;
+      --bad: #fca5a5; --bad-bg: #7f1d1d; --line: #374151; --hl: #854d0e; --shape: #312e81;
     }
   }
   * { box-sizing: border-box; }
@@ -79,15 +79,49 @@
     .answer input { width: 100%; }
     .top { font-size: .85rem; }
     /* Tabellen blir ett kort per räknesätt på smal skärm */
-    table, tbody, tr, td { display: block; }
-    tr:first-child { display: none; }
-    tr { padding: 10px 0; border-bottom: 1px solid var(--line); }
-    tr:last-child { border-bottom: 0; }
-    td { border: 0; padding: 2px 0; }
-    td:first-child { font-weight: 700; font-size: 1.1rem; }
-    td:nth-child(3)::before { content: "Talen: "; color: var(--muted); }
-    td:nth-child(4)::before { content: "Svaret: "; color: var(--muted); }
+    table.ops, .ops tbody, .ops tr, .ops td { display: block; }
+    .ops tr:first-child { display: none; }
+    .ops tr { padding: 10px 0; border-bottom: 1px solid var(--line); }
+    .ops tr:last-child { border-bottom: 0; }
+    .ops td { border: 0; padding: 2px 0; }
+    .ops td:first-child { font-weight: 700; font-size: 1.1rem; }
+    .ops td:nth-child(3)::before { content: "Talen: "; color: var(--muted); }
+    .ops td:nth-child(4)::before { content: "Svaret: "; color: var(--muted); }
+    button.game i { width: 48px; height: 48px; font-size: 1.7rem; }
   }
+  /* Menyn */
+  button.game { display: flex; gap: 16px; align-items: center; }
+  button.game i { flex: none; font-style: normal; font-size: 2rem; width: 60px; height: 60px;
+                  display: grid; place-items: center; background: var(--bg); border-radius: 14px; }
+  button.game small { display: block; margin-top: 4px; font-size: .85rem; color: var(--accent); font-weight: 600; }
+  .new { font-size: .75rem; background: var(--accent); color: var(--accent-ink); border-radius: 999px;
+         padding: 1px 8px; margin-left: 6px; vertical-align: middle; font-weight: 600; }
+  h3 { margin: 0 0 8px; font-size: 1.1rem; }
+  .qtext { margin-bottom: 4px; }
+  /* Geometrifigurer */
+  svg.fig { display: block; width: 100%; max-width: 360px; height: auto; margin: 4px auto 12px; }
+  svg.fig .shape { fill: var(--shape); stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; }
+  svg.fig line, svg.fig path, svg.fig polyline { stroke: var(--ink); stroke-width: 2; fill: none; }
+  svg.fig .thin { stroke-width: 1.5; }
+  svg.fig .dash { stroke: var(--accent); stroke-dasharray: 6 5; }
+  svg.fig text { fill: var(--ink); font-size: 15px; text-anchor: middle; dominant-baseline: central; font-family: inherit; }
+  svg.fig text.start { text-anchor: start; }
+  svg.fig text.q { fill: var(--accent); font-weight: 700; font-size: 18px; }
+  svg.fig .dot { fill: var(--ink); stroke: none; }
+  svg.fig circle.thin, svg.fig .nofill { fill: none; stroke: var(--ink); }
+  svg.fig .nofill { stroke-width: 2; stroke-linejoin: round; }
+  svg.fig .cont { stroke-dasharray: 2 6; stroke-linecap: round; }
+  svg.fig .grid { stroke: var(--line); stroke-width: 1; }
+  svg.fig .axis { stroke-width: 1.5; }
+  svg.fig .arrow { fill: var(--ink); stroke: none; }
+  svg.fig text.small { font-size: 11px; fill: var(--muted); }
+  svg.fig text.pt { font-weight: 700; font-style: italic; }
+  /* Kant i kortets färg runt texten så att den syns ovanpå linjer och rutnät */
+  svg.fig text { paint-order: stroke; stroke: var(--card); stroke-width: 4px; stroke-linejoin: round; }
+  svg.fig text.small { stroke-width: 3px; }
+  svg.fig .hl { stroke: var(--accent); stroke-width: 3.5; }
+  svg.fig .hlfill { fill: var(--accent); stroke: none; }
+  svg.fig .hlring { fill: none; stroke: var(--accent); stroke-width: 5; }
 </style>
 </head>
 <body>
@@ -300,8 +334,690 @@ function question2(task) {
   return { type: "num", ...WORD_PROBLEMS[task.tpl]() };
 }
 
+// ---------- Del 3: Geometri ----------
+const PI = 3.14;
+const r2 = x => Math.round(x * 100) / 100;
+// Mellanslag i stora tal (42 195) och decimalkomma
+const grp = s => (s.length > 4 ? s.replace(/\B(?=(\d{3})+(?!\d))/g, " ") : s);
+const fd = n => { const [i, d] = String(Math.abs(r2(n))).split("."); return (n < 0 ? "−" : "") + grp(i) + (d ? "," + d : ""); };
+const coord = (x, y) => `(${f(x)}, ${f(y)})`;
+const mcOpts = (correct, pool, n = 4) => [correct, ...shuffle(pool.filter(o => o !== correct)).slice(0, n - 1)];
+
+// Ritverktyg för figurerna (skärmkoordinater, y nedåt)
+const SW = 320, SH = 210;
+const unit = (a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; };
+const add = (a, u, s) => [a[0] + u[0] * s, a[1] + u[1] * s];
+const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+const avg = pts => [pts.reduce((s, q) => s + q[0], 0) / pts.length, pts.reduce((s, q) => s + q[1], 0) / pts.length];
+const n1 = v => v.toFixed(1);
+const ptsAttr = pts => pts.map(q => n1(q[0]) + "," + n1(q[1])).join(" ");
+const svgFig = (inner, w = SW, h = SH) => `<svg class="fig" viewBox="0 0 ${w} ${h}" aria-hidden="true">${inner}</svg>`;
+// Riktning för en vinkel i grader (moturs från höger, som i matten) i skärmkoordinater
+const dirS = a => [Math.cos(a * Math.PI / 180), -Math.sin(a * Math.PI / 180)];
+// Vinkelbåge moturs från vinkeln a1, span grader stor
+function arcDeg(v, a1, span, r, cls = "thin") {
+  if (span >= 360) return `<circle class="${cls}" cx="${n1(v[0])}" cy="${n1(v[1])}" r="${r}"/>`;
+  const p1 = add(v, dirS(a1), r), p2 = add(v, dirS(a1 + span), r);
+  return `<path class="${cls}" d="M${n1(p1[0])},${n1(p1[1])} A${r},${r} 0 ${span > 180 ? 1 : 0} 0 ${n1(p2[0])},${n1(p2[1])}"/>`;
+}
+// Etikett mitt i vinkeln, längre ut ju smalare den är
+function labDeg(v, a1, span, s, cls = "") {
+  const dist = Math.min(70, Math.max(38, 15 / Math.sin(Math.min(span, 180) * Math.PI / 360)));
+  return T(add(v, dirS(a1 + span / 2), dist), s, cls);
+}
+// Litet tvärstreck över en linje (markerar en punkt eller en ändpunkt)
+const tick = (q, u, len = 7) => { const n = [-u[1], u[0]]; return `<line x1="${n1(q[0] + n[0] * len)}" y1="${n1(q[1] + n[1] * len)}" x2="${n1(q[0] - n[0] * len)}" y2="${n1(q[1] - n[1] * len)}"/>`; };
+const T = (q, s, cls = "") => `<text class="${cls}" x="${n1(q[0])}" y="${n1(q[1])}">${s}</text>`;
+const Ln = (a, b, cls = "") => `<line class="${cls}" x1="${n1(a[0])}" y1="${n1(a[1])}" x2="${n1(b[0])}" y2="${n1(b[1])}"/>`;
+const Dot = q => `<circle class="dot" cx="${n1(q[0])}" cy="${n1(q[1])}" r="3.5"/>`;
+
+// Skalar om punkter i mattekoordinater (y uppåt) så att figuren fyller ritytan utan att förvrängas
+function fitter(pts, pad = 40) {
+  const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  const s = Math.min((SW - 2 * pad) / (maxX - minX || 1), (SH - 2 * pad) / (maxY - minY || 1));
+  const ox = (SW - (maxX - minX) * s) / 2, oy = (SH - (maxY - minY) * s) / 2;
+  return ([x, y]) => [ox + (x - minX) * s, SH - oy - (y - minY) * s];
+}
+// Etikett vid mitten av sidan a–b, utanför figuren (c är figurens mittpunkt)
+function sideLabel(a, b, c, s) {
+  const u = unit(a, b), m = mid(a, b);
+  let nrm = [-u[1], u[0]];
+  if ((m[0] - c[0]) * nrm[0] + (m[1] - c[1]) * nrm[1] < 0) nrm = [-nrm[0], -nrm[1]];
+  return T(add(m, nrm, 13 + 20 * Math.abs(nrm[0])), s);
+}
+// Liten fyrkant som visar en rät vinkel i hörnet v
+function rightMark(v, a, b, s = 11) {
+  const u = unit(v, a), w = unit(v, b), q1 = add(v, u, s), q2 = add(q1, w, s), q3 = add(v, w, s);
+  return `<polyline class="thin" points="${ptsAttr([q1, q2, q3])}"/>`;
+}
+// Vinkelbåge i hörnet v, mellan strålarna mot a och b
+function arc(v, a, b, r = 22) {
+  const u = unit(v, a), w = unit(v, b), q1 = add(v, u, r), q2 = add(v, w, r);
+  const sweep = u[0] * w[1] - u[1] * w[0] > 0 ? 1 : 0;
+  return `<path class="thin" d="M${n1(q1[0])},${n1(q1[1])} A${r},${r} 0 0 ${sweep} ${n1(q2[0])},${n1(q2[1])}"/>`;
+}
+// Plats för en vinkeletikett: längs bisektrisen, längre ut ju smalare vinkeln är
+function angleLabel(v, a, b, s, cls = "") {
+  const u = unit(v, a), w = unit(v, b);
+  const half = Math.acos(Math.max(-1, Math.min(1, u[0] * w[0] + u[1] * w[1]))) / 2;
+  let bis = [u[0] + w[0], u[1] + w[1]];
+  const l = Math.hypot(bis[0], bis[1]);
+  bis = l < 1e-6 ? [0, -1] : [bis[0] / l, bis[1] / l];
+  return T(add(v, bis, Math.min(70, Math.max(38, 16 / Math.sin(half)))), s, cls);
+}
+// Månghörning med etiketter på utvalda sidor; extra(sp, m) ritar mer (sp = skärmpunkter, m = omvandlaren)
+function figure(pts, sides = [], extra = () => "") {
+  const m = fitter(pts), sp = pts.map(m), c = avg(sp);
+  return svgFig(`<polygon class="shape" points="${ptsAttr(sp)}"/>` + extra(sp, m)
+    + sides.map(([i, s]) => sideLabel(sp[i], sp[(i + 1) % sp.length], c, s)).join(""));
+}
+const rectFig = (w, h, labels = [[0, `${w} cm`], [1, `${h} cm`]]) =>
+  figure([[0, 0], [w, 0], [w, h], [0, h]], labels, sp => rightMark(sp[0], sp[1], sp[3]));
+// Cirkel med radien eller diametern utritad
+function circleFig(label, showDiameter) {
+  const c = [160, 105], R = 85;
+  const line = showDiameter ? Ln([c[0] - R, c[1]], [c[0] + R, c[1]]) : Ln(c, [c[0] + R, c[1]]);
+  return svgFig(`<circle class="shape" cx="${c[0]}" cy="${c[1]}" r="${R}"/>` + line + Dot(c)
+    + T([showDiameter ? c[0] : c[0] + R / 2, c[1] - 14], label));
+}
+// Höjd (streckad) från punkten top ned till fot på basen, med rät vinkel och etikett
+function heightLine(m, top, foot, along, label) {
+  const t = m(top), fo = m(foot);
+  return Ln(t, fo, "dash") + rightMark(fo, m(along), t, 9) + T([fo[0] + 7, (t[1] + fo[1]) / 2], label, "start");
+}
+
+const mcq = (fig, text, correct, options, expl) => ({ type: "mc", fig, text, correct, options: shuffle(options), expl });
+const numq = (tag, fig, text, answer, expl, dec = false) => ({ type: "num", tag, fig, text, answer: r2(answer), expl, dec });
+
+const QUADS = {
+  kvadrat: { expl: "fyra lika långa sidor och fyra räta vinklar", right: true,
+    make: () => { const s = ri(4, 7); return [[0, 0], [s, 0], [s, s], [0, s]]; } },
+  rektangel: { expl: "fyra räta vinklar, och motstående sidor är lika långa", right: true,
+    make: () => { const h = ri(3, 5), w = h + ri(3, 5); return [[0, 0], [w, 0], [w, h], [0, h]]; } },
+  parallellogram: { expl: "två par parallella sidor men inga räta vinklar – som en rektangel som har lutat sig",
+    make: () => { const b = ri(6, 9), h = ri(3, 5), o = ri(2, 3); return [[0, 0], [b, 0], [b + o, h], [o, h]]; } },
+  romb: { expl: "fyra lika långa sidor men inga räta vinklar – som en kvadrat som har lutat sig",
+    make: () => { const w = ri(8, 10), h = ri(5, 6); return [[0, h / 2], [w / 2, 0], [w, h / 2], [w / 2, h]]; } },
+  parallelltrapets: { expl: "bara ett par parallella sidor",
+    make: () => { const b = ri(9, 11), h = ri(3, 5), o1 = ri(1, 2), o2 = ri(3, 4); return [[0, 0], [b, 0], [b - o2, h], [o1, h]]; } },
+};
+
+const TRIS = {
+  liksidig: "alla tre sidor är lika långa",
+  likbent: "två av sidorna är lika långa",
+  rätvinklig: "en av vinklarna är rät (90°) – den lilla fyrkanten i hörnet visar det",
+  oliksidig: "alla sidor är olika långa och ingen vinkel är rät",
+};
+
+const ANGLES = {
+  spetsig: "mindre än 90°",
+  rät: "exakt 90° – den markeras med en liten fyrkant",
+  trubbig: "större än 90° men mindre än 180°",
+  rak: "exakt 180° – den ser ut som en rak linje",
+};
+
+const SCENARIOS = [
+  ["Du ska sätta upp ett staket runt en hage.", "omkretsen"],
+  ["Du ska lägga ny gräsmatta på en tomt.", "arean"],
+  ["Du ska sätta golvlist längs alla väggar i ett rum.", "omkretsen"],
+  ["Du ska måla hela golvet i ett rum.", "arean"],
+  ["Du ska sy ett band runt kanten på en duk.", "omkretsen"],
+  ["Du ska köpa en matta som täcker hela golvet.", "arean"],
+  ["Du ska springa ett varv runt fotbollsplanen.", "omkretsen"],
+  ["Du ska täcka en vägg med tapet.", "arean"],
+];
+
+// ===== Extra: Figurer, omkrets och area =====
+const GFIG = [
+  { topic: "Fyrhörningarnas namn", make() {
+    const names = Object.keys(QUADS), name = pick(names), Q = QUADS[name];
+    const fig = figure(Q.make(), [], Q.right ? sp => sp.map((v, i) => rightMark(v, sp[(i + 3) % 4], sp[(i + 1) % 4])).join("") : undefined);
+    return mcq(fig, "Vad heter fyrhörningen?", name, mcOpts(name, names), `En <b>${name}</b> har ${Q.expl}.`);
+  } },
+  { topic: "Trianglarnas namn", make() {
+    const kind = pick(Object.keys(TRIS));
+    let fig;
+    if (kind === "rätvinklig") {
+      const k = ri(1, 2);
+      fig = figure([[0, 0], [4 * k, 0], [0, 3 * k]], [[0, `${4 * k} cm`], [1, `${5 * k} cm`], [2, `${3 * k} cm`]],
+        sp => rightMark(sp[0], sp[1], sp[2]));
+    } else {
+      let a, b, c;
+      if (kind === "liksidig") a = b = c = ri(4, 9);
+      else if (kind === "likbent") { b = c = ri(5, 9); do a = ri(3, 2 * b - 3); while (a === b); }
+      else [a, b, c] = pick([[9, 5, 7], [8, 4, 6], [11, 6, 8], [9, 5, 6]]);
+      // Basen a längs x-axeln, tredje hörnet där sidorna b (från vänster) och c (från höger) möts
+      const x = (a * a + b * b - c * c) / (2 * a), y = Math.sqrt(b * b - x * x);
+      fig = figure([[0, 0], [a, 0], [x, y]], [[0, `${a} cm`], [1, `${c} cm`], [2, `${b} cm`]]);
+    }
+    return mcq(fig, "Vilken sorts triangel är det här? Titta på sidornas längder och vinklarna.", kind, Object.keys(TRIS),
+      `Triangeln är <b>${kind}</b>: ${TRIS[kind]}.`);
+  } },
+  { topic: "Vinkelsumman i en triangel", make() {
+    let a, b;
+    do { a = ri(6, 16) * 5; b = ri(6, 16) * 5; } while (180 - a - b < 25);
+    const g = 180 - a - b, ra = a * Math.PI / 180, rb = b * Math.PI / 180, ac = Math.sin(rb) / Math.sin(ra + rb);
+    const fig = figure([[0, 0], [1, 0], [ac * Math.cos(ra), ac * Math.sin(ra)]], [], sp =>
+      [[0, `${a}°`], [1, `${b}°`], [2, "?"]].map(([i, s]) => {
+        const v = sp[i], p1 = sp[(i + 1) % 3], p2 = sp[(i + 2) % 3];
+        return arc(v, p1, p2, 20) + angleLabel(v, p1, p2, s, i === 2 ? "q" : "");
+      }).join(""));
+    return numq("Vinklar", fig, "Två av vinklarna i triangeln är kända. Hur stor är vinkeln som är markerad med <b>?</b> (i grader)?", g,
+      `Vinklarna i en triangel är alltid 180° tillsammans: 180° − ${a}° − ${b}° = ${g}°`);
+  } },
+  { topic: "Enheter: cm, cm², m² och grader", make() {
+    return pick([
+      () => { const w = ri(3, 9), h = ri(2, 6);
+        return mcq(rectFig(w, h), `Rektangeln är ${w} cm lång och ${h} cm bred. Dess <b>area</b> är ${w * h} ___. Vilken enhet ska stå där?`,
+          "cm²", ["cm", "cm²", "m", "°"], "Area mäts i <b>kvadratenheter</b>, till exempel cm² (kvadratcentimeter): hur många rutor på 1 cm · 1 cm som får plats."); },
+      () => { const w = ri(3, 9), h = ri(2, 6);
+        return mcq(rectFig(w, h), `Rektangeln är ${w} cm lång och ${h} cm bred. Dess <b>omkrets</b> är ${2 * w + 2 * h} ___. Vilken enhet ska stå där?`,
+          "cm", ["cm", "cm²", "m²", "°"], "Omkretsen är en <b>längd</b>, sträckan runt hela figuren, så den mäts i cm (eller m, mm …)."); },
+      () => { const w = ri(5, 9), h = ri(3, 6);
+        return mcq("", `Ett klassrum är ${w} m långt och ${h} m brett. Golvets area är ${w * h} ___. Vilken enhet ska stå där?`,
+          "m²", ["m", "m²", "cm²", "°"], "Måtten är i meter, så arean blir i <b>m²</b> (kvadratmeter)."); },
+      () => mcq("", "En rät vinkel är 90 ___. Vilken enhet ska stå där?", "°", ["cm", "cm²", "°", "m"],
+          "Vinklar mäts i <b>grader</b>, och tecknet för grader är °."),
+    ])();
+  } },
+  { topic: "Omkrets eller area?", make() {
+    const [s, ans] = pick(SCENARIOS);
+    return mcq("", `${s} Behöver du räkna ut <b>omkretsen</b> eller <b>arean</b>?`, ans, ["omkretsen", "arean"],
+      ans === "omkretsen" ? "Det handlar om <b>kanten runt</b> något, och det är omkretsen." : "Det handlar om att <b>täcka hela ytan</b>, och det är arean.");
+  } },
+  { topic: "Omkrets", make() {
+    if (Math.random() < 0.4) {
+      const s = ri(3, 12);
+      return numq("Omkrets", rectFig(s, s, [[0, `${s} cm`]]), `Figuren är en kvadrat med sidan ${s} cm. Hur lång är omkretsen (i cm)?`, 4 * s,
+        `En kvadrat har fyra lika långa sidor: 4 · ${s} = ${4 * s} cm`);
+    }
+    const w = ri(4, 15), h = ri(2, w - 1);
+    return numq("Omkrets", rectFig(w, h), "Hur lång är rektangelns omkrets (i cm)?", 2 * w + 2 * h,
+      `Omkretsen är alla sidor tillsammans: ${w} + ${h} + ${w} + ${h} = ${2 * w + 2 * h} cm`);
+  } },
+  { topic: "Rektangelns area", make() {
+    const w = ri(4, 15), h = ri(2, w - 1);
+    return numq("Area", rectFig(w, h), "Hur stor är rektangelns area (i cm²)?", w * h,
+      `Arean = basen · höjden = ${w} · ${h} = ${w * h} cm²`);
+  } },
+  { topic: "Triangelns area", make() {
+    let b, h;
+    do { b = ri(4, 14); h = ri(3, 10); } while ((b * h) % 2);
+    const top = [ri(25, 55) / 100 * b, h], foot = [top[0], 0];
+    const fig = figure([[0, 0], [b, 0], top], [[0, `${b} cm`]], (sp, m) => heightLine(m, top, foot, [b, 0], `${h} cm`));
+    return numq("Area", fig, `Triangelns bas är ${b} cm och höjden (den streckade linjen) är ${h} cm. Hur stor är arean (i cm²)?`, b * h / 2,
+      `Triangelns area = basen · höjden / 2 = ${b} · ${h} / 2 = ${b * h} / 2 = ${b * h / 2} cm². En triangel är en halv rektangel!`);
+  } },
+  { topic: "Parallellogrammens area", make() {
+    const [o, h, s] = pick([[3, 4, 5], [4, 3, 5], [6, 8, 10], [8, 6, 10]]), b = ri(o + 3, o + 9);
+    const fig = figure([[0, 0], [b, 0], [b + o, h], [o, h]], [[0, `${b} cm`], [1, `${s} cm`]],
+      (sp, m) => heightLine(m, [o, h], [o, 0], [b, 0], `${h} cm`));
+    return numq("Area", fig, "Hur stor är parallellogrammens area (i cm²)?", b * h,
+      `Arean = basen · höjden = ${b} · ${h} = ${b * h} cm². Höjden är den streckade linjen som står vinkelrätt mot basen, inte den sneda sidan (${s} cm).`);
+  } },
+  { topic: "Sammansatta figurer", make() {
+    const W = ri(8, 14), H = ri(6, 11), w = ri(2, W - 4), h = ri(2, H - 3);
+    const fig = figure([[0, 0], [W, 0], [W, H - h], [W - w, H - h], [W - w, H], [0, H]],
+      [[0, `${W} cm`], [1, `${H - h} cm`], [4, `${W - w} cm`], [5, `${H} cm`]]);
+    return numq("Area", fig, "Figuren är en rektangel där ett hörn har klippts bort. Alla hörn är räta. Hur stor är figurens area (i cm²)?", W * H - w * h,
+      `Hela rektangeln: ${W} · ${H} = ${W * H} cm². Biten som är bortklippt är ${W} − ${W - w} = ${w} cm bred och ${H} − ${H - h} = ${h} cm hög, alltså ${w} · ${h} = ${w * h} cm². Kvar blir ${W * H} − ${w * h} = ${W * H - w * h} cm².`);
+  } },
+  { topic: "Cirkelns omkrets", make() {
+    if (Math.random() < 0.5) {
+      const d = ri(2, 20);
+      return numq("Cirkel", circleFig(`d = ${d} cm`, true), "Hur lång är cirkelns omkrets (i cm)? Använd π ≈ 3,14.", PI * d,
+        `Omkretsen = π · d ≈ 3,14 · ${d} = ${fd(PI * d)} cm`, true);
+    }
+    const r = ri(2, 10);
+    return numq("Cirkel", circleFig(`r = ${r} cm`, false), "Hur lång är cirkelns omkrets (i cm)? Använd π ≈ 3,14.", PI * 2 * r,
+      `Diametern är 2 · ${r} = ${2 * r} cm. Omkretsen = π · d ≈ 3,14 · ${2 * r} = ${fd(PI * 2 * r)} cm`, true);
+  } },
+  { topic: "Cirkelns area", make() {
+    const r = ri(2, 10);
+    if (Math.random() < 0.5)
+      return numq("Cirkel", circleFig(`r = ${r} cm`, false), "Hur stor är cirkelns area (i cm²)? Använd π ≈ 3,14.", PI * r * r,
+        `Arean = π · r · r ≈ 3,14 · ${r} · ${r} = 3,14 · ${r * r} = ${fd(PI * r * r)} cm²`, true);
+    return numq("Cirkel", circleFig(`d = ${2 * r} cm`, true), "Hur stor är cirkelns area (i cm²)? Använd π ≈ 3,14.", PI * r * r,
+      `Radien är halva diametern: ${2 * r} / 2 = ${r} cm. Arean = π · r · r ≈ 3,14 · ${r} · ${r} = ${fd(PI * r * r)} cm²`, true);
+  } },
+];
+
+// ===== Kapitel 1: Grundbegrepp =====
+const BASICS = ["punkt", "kurva", "linje", "stråle", "sträcka", "polygon", "plan"];
+const BASIC_EXPL = {
+  punkt: "En <b>punkt</b> har en position men saknar längd, bredd och höjd.",
+  kurva: "En <b>kurva</b> är det man får när en punkt förflyttas. Den kan vara böjd åt alla håll.",
+  linje: "En <b>linje</b> är rak och har varken början eller slut. Den streckade fortsättningen visar att den är oändligt lång åt båda hållen.",
+  stråle: "En <b>stråle</b> är rak och har bara en ändpunkt. Åt andra hållet fortsätter den oändligt långt.",
+  sträcka: "En <b>sträcka</b> är rak och går mellan två ändpunkter, så den har en längd som kan mätas.",
+  polygon: "En <b>polygon</b> består av flera sträckor som sitter ihop i sina ändpunkter.",
+  plan: "Ett <b>plan</b> är en tvådimensionell yta som är oändligt stor.",
+};
+const BASIC_DESC = [
+  ["har en position men saknar längd, bredd och höjd", "punkt"],
+  ["är det man får när en punkt förflyttas", "kurva"],
+  ["är rak och har varken början eller slut", "linje"],
+  ["är rak, har en ändpunkt och är oändligt lång åt andra hållet", "stråle"],
+  ["är rak, har två ändpunkter och en längd som kan mätas", "sträcka"],
+  ["består av flera sträckor som sitter ihop i sina ändpunkter", "polygon"],
+  ["är en tvådimensionell yta som är oändligt stor", "plan"],
+];
+
+// Linje, stråle eller sträcka, ritad snett över rutan. Streckad fortsättning = den fortsätter oändligt.
+function straightFig(kind) {
+  const a = [60, 150], b = [260, 72], u = unit(a, b), back = [-u[0], -u[1]];
+  const p1 = add(a, u, 70), p2 = add(a, u, 150);
+  const cont = (from, dir) => Ln(from, add(from, dir, 50), "cont");
+  const lab = (q, s) => T(add(q, [u[1], -u[0]], 18), s, "pt");
+  let s = Ln(a, b);
+  if (kind === "linje") s += cont(a, back) + cont(b, u) + tick(p1, u) + tick(p2, u) + lab(p1, "A") + lab(p2, "B");
+  else if (kind === "stråle") s += tick(a, u) + lab(a, "C") + tick(p2, u) + lab(p2, "D") + cont(b, u);
+  else s += tick(a, u) + tick(b, u) + lab(a, "A") + lab(b, "B");
+  return svgFig(s);
+}
+// Öppen eller sluten polygon med bokstäver vid hörnen
+function polyFig(pts, closed, letters = "ABCDEFG") {
+  const c = avg(pts);
+  const shape = closed ? `<polygon class="nofill" points="${ptsAttr(pts)}"/>` : `<polyline class="nofill" points="${ptsAttr(pts)}"/>`;
+  return svgFig(shape + pts.map((q, i) => Dot(q) + T(add(q, unit(c, q), 16), letters[i], "pt")).join(""));
+}
+function otherBasicFig(kind) {
+  if (kind === "punkt") return svgFig(Dot([160, 110]) + T([174, 94], "A", "pt"));
+  if (kind === "kurva") return svgFig(`<path d="M50,150 C90,20 150,200 190,95 S290,40 265,160"/>` + T([282, 165], "s", "pt"));
+  if (kind === "polygon") return polyFig([[40, 70], [100, 160], [160, 80], [220, 160], [280, 70]], false);
+  return svgFig(`<polygon class="shape" points="40,170 220,170 285,45 105,45"/>`
+    + `<polygon class="nofill" points="130,130 200,95 175,140"/>` + T([292, 32], "T", "pt"));
+}
+const POLY_KINDS = {
+  "öppen och skär inte sig själv": { closed: false, pts: [[40, 70], [100, 160], [160, 80], [220, 160], [280, 70]] },
+  "öppen och skär sig själv": { closed: false, pts: [[40, 160], [120, 50], [200, 160], [90, 115], [280, 80]] },
+  "sluten och skär inte sig själv": { closed: true, pts: [[160, 30], [265, 95], [225, 180], [95, 180], [55, 95]] },
+  "sluten och skär sig själv": { closed: true, pts: [[60, 50], [260, 170], [260, 50], [60, 170]] },
+};
+const SOLIDS = [["triangel", "plan figur"], ["cirkel", "plan figur"], ["femhörning", "plan figur"], ["halvcirkel", "plan figur"],
+  ["kvadrat", "plan figur"], ["kub", "kropp"], ["cylinder", "kropp"], ["rätblock", "kropp"], ["klot", "kropp"], ["pyramid", "kropp"]];
+
+const GEO1 = [
+  { topic: "Linje, stråle eller sträcka?", make() {
+    const kind = pick(["linje", "stråle", "sträcka"]);
+    return mcq(straightFig(kind), "Vad är det här en bild av? Den streckade delen betyder att den fortsätter hur långt som helst.",
+      kind, ["linje", "stråle", "sträcka", "kurva"], BASIC_EXPL[kind]);
+  } },
+  { topic: "Punkt, kurva, polygon eller plan?", make() {
+    const kind = pick(["punkt", "kurva", "polygon", "plan"]);
+    return mcq(otherBasicFig(kind), "Vilket geometriskt begrepp visar bilden?", kind, ["punkt", "kurva", "polygon", "plan"], BASIC_EXPL[kind]);
+  } },
+  { topic: "Begreppens egenskaper", make() {
+    const [desc, ans] = pick(BASIC_DESC);
+    return mcq("", `Vad kallas något som ${desc}?`, ans, mcOpts(ans, BASICS), BASIC_EXPL[ans]);
+  } },
+  { topic: "Öppen eller sluten polygon", make() {
+    const kinds = Object.keys(POLY_KINDS), kind = pick(kinds), P = POLY_KINDS[kind];
+    return mcq(polyFig(P.pts, P.closed), "Hur ska polygonen beskrivas?", kind, kinds,
+      `Polygonen är <b>${kind}</b>. Öppen betyder att början och slutet inte sitter ihop, sluten att sista sträckan går tillbaka till början. Skär sig själv betyder att två av sträckorna korsar varandra.`);
+  } },
+  { topic: "Antal sträckor i en polygon", make() {
+    const n = ri(4, 7), closed = Math.random() < 0.5;
+    const pts = closed
+      ? Array.from({ length: n }, (_, i) => add([160, 105], dirS(90 + i * 360 / n + ri(-8, 8)), ri(72, 88)))
+      : Array.from({ length: n }, (_, i) => [40 + i * 240 / (n - 1), (i % 2 ? 160 : 60) + ri(-12, 12)]);
+    const name = "ABCDEFG".slice(0, n);
+    return numq("Polygon", polyFig(pts, closed), `Hur många sträckor består den ${closed ? "slutna" : "öppna"} polygonen ${name} av?`, closed ? n : n - 1,
+      closed ? `Den har ${n} hörn, och eftersom den är sluten går det en sträcka även från ${name[n - 1]} tillbaka till A: ${n} sträckor.`
+             : `Den har ${n} punkter. Mellan dem finns ${n - 1} sträckor, eftersom den är öppen (${name[n - 1]} sitter inte ihop med A).`);
+  } },
+  { topic: "Plana figurer och kroppar", make() {
+    const [thing, ans] = pick(SOLIDS);
+    return mcq("", `Är en <b>${thing}</b> en plan figur eller en kropp?`, ans, ["plan figur", "kropp"],
+      `En ${thing} är en <b>${ans}</b>. Plana figurer är platta (bara längd och bredd). Kroppar har också höjd eller djup.`);
+  } },
+  { topic: "Namnge sträckor och strålar", make() {
+    if (Math.random() < 0.5)
+      return mcq(straightFig("sträcka"), "Sträckan AB kan också kallas …", "sträckan BA", ["sträckan BA", "strålen BA", "linjen A", "punkten AB"],
+        "En sträcka har ingen riktning, så <b>sträckan AB</b> och <b>sträckan BA</b> är samma sträcka.");
+    return mcq(straightFig("stråle"), "Strålen CD – i vilken punkt börjar den?", "C", ["C", "D", "den har ingen början", "i båda punkterna"],
+      "Strålen CD börjar i <b>C</b> (ändpunkten) och går genom D vidare i all oändlighet.");
+  } },
+];
+
+// ===== Kapitel 2: Cirkel =====
+const CPARTS = {
+  medelpunkt: "punkten i mitten. Alla punkter på cirkeln ligger lika långt från den",
+  radie: "en sträcka från medelpunkten ut till periferin",
+  diameter: "en sträcka från periferi till periferi som går genom medelpunkten. Den är lika lång som två radier",
+  korda: "en sträcka mellan två punkter på periferin (den behöver inte gå genom medelpunkten)",
+  periferi: "själva kurvan runt cirkeln",
+};
+const CO = [160, 105], CR = 85, onC = a => add(CO, dirS(a), CR);
+const CA = onC(150), CB = onC(330), CM = onC(235), CN = onC(305), CP = onC(20);
+const circleBase = inner => svgFig(`<circle class="shape" cx="${CO[0]}" cy="${CO[1]}" r="${CR}"/>` + inner);
+const cLab = (a, s) => T(add(CO, dirS(a), CR + 15), s, "pt");
+function circlePartFig(part) {
+  if (part === "medelpunkt") return circleBase(`<circle class="hlfill" cx="${CO[0]}" cy="${CO[1]}" r="6"/>` + T([CO[0] - 4, CO[1] + 17], "O", "pt"));
+  if (part === "periferi") return circleBase(`<circle class="hlring" cx="${CO[0]}" cy="${CO[1]}" r="${CR}"/>` + Dot(CO));
+  const [p, q] = { radie: [CO, CP], diameter: [CA, CB], korda: [CM, CN] }[part];
+  return circleBase(Ln(p, q, "hl") + Dot(p) + Dot(q) + (part === "diameter" ? Dot(CO) : ""));
+}
+const circleLettersFig = () => circleBase(Ln(CA, CB) + Ln(CM, CN) + Ln(CO, CP)
+  + [CA, CB, CM, CN, CP, CO].map(Dot).join("")
+  + cLab(150, "A") + cLab(330, "B") + cLab(235, "M") + cLab(305, "N") + cLab(20, "P") + T([CO[0] - 4, CO[1] + 17], "O", "pt"));
+const CIRCLE_FACTS = [
+  ["Avståndet från medelpunkten till periferin kallas …", "radie", Object.keys(CPARTS)],
+  ["En sträcka mellan två punkter på periferin kallas …", "korda", Object.keys(CPARTS)],
+  ["En korda som går genom medelpunkten kallas …", "diameter", Object.keys(CPARTS)],
+  ["Själva kurvan runt cirkeln kallas …", "periferi", Object.keys(CPARTS)],
+  ["En cirkel namnges med hjälp av sin …", "medelpunkt", Object.keys(CPARTS)],
+  ["Hur många radier är en diameter lika lång som?", "2", ["1", "2", "3", "4"]],
+  ["Vilken är den längsta kordan i en cirkel?", "diametern", ["diametern", "radien", "periferin", "alla kordor är lika långa"]],
+  ["Bokstaven <b>r</b> brukar betyda …", "radie", ["radie", "diameter", "omkrets", "medelpunkt"]],
+  ["Bokstaven <b>d</b> brukar betyda …", "diameter", ["radie", "diameter", "omkrets", "medelpunkt"]],
+  ["Bokstaven <b>p</b> (eng. perimeter) brukar betyda …", "omkrets", ["radie", "diameter", "omkrets", "medelpunkt"]],
+];
+const GEO2 = [
+  { topic: "Cirkelns delar", make() {
+    const part = pick(Object.keys(CPARTS));
+    return mcq(circlePartFig(part), "Vad kallas det som är markerat med färg?", part, mcOpts(part, Object.keys(CPARTS)),
+      `Det är en <b>${part}</b>: ${CPARTS[part]}.`);
+  } },
+  { topic: "Radie, diameter och korda med bokstäver", make() {
+    const q = pick([
+      ["Vilken sträcka är en <b>diameter</b>?", "AB", "AB går genom medelpunkten O från periferi till periferi, så den är en diameter."],
+      ["Vilken sträcka är en <b>korda</b> som inte är en diameter?", "MN", "MN går mellan två punkter på periferin men inte genom O, så den är en korda."],
+      ["Vilken sträcka är en <b>radie</b>?", "OP", "OP går från medelpunkten O ut till periferin, så den är en radie."],
+    ]);
+    if (Math.random() < 0.25)
+      return mcq(circleLettersFig(), "Vad heter cirkeln?", "cirkeln O", ["cirkeln O", "cirkeln P", "cirkeln AB", "cirkeln r"],
+        "Vi namnger cirkeln med hjälp av medelpunkten, så den heter <b>cirkeln O</b>.");
+    return mcq(circleLettersFig(), q[0], q[1], ["AB", "MN", "OP"], q[2]);
+  } },
+  { topic: "Begrepp om cirkeln", make() {
+    const [text, ans, opts] = pick(CIRCLE_FACTS);
+    return mcq("", text, ans, mcOpts(ans, opts), `Rätt svar: <b>${ans}</b>. En diameter är lika lång som två radier och är den längsta kordan.`);
+  } },
+  { topic: "Från radie till diameter", make() {
+    const r = ri(4, 30) / 2;
+    return numq("Cirkel", circleFig(`r = ${fd(r)} cm`, false), `Cirkelns radie är ${fd(r)} cm. Hur lång är diametern (i cm)?`, 2 * r,
+      `Diametern är lika lång som två radier: 2 · ${fd(r)} = ${fd(2 * r)} cm`, true);
+  } },
+  { topic: "Från diameter till radie", make() {
+    const d = ri(3, 30);
+    return numq("Cirkel", circleFig(`d = ${d} cm`, true), `Cirkelns diameter är ${d} cm. Hur lång är radien (i cm)?`, d / 2,
+      `Radien är halva diametern: ${d} / 2 = ${fd(d / 2)} cm`, true);
+  } },
+];
+
+// ===== Kapitel 3: Koordinatsystem =====
+const GC = 22, GO = 130, gx = v => GO + v * GC, gy = v => GO - v * GC;
+function gridFig(points = [], segs = []) {
+  let s = "";
+  for (let i = -5; i <= 5; i++) s += Ln([gx(i), gy(-5)], [gx(i), gy(5)], "grid") + Ln([gx(-5), gy(i)], [gx(5), gy(i)], "grid");
+  s += Ln([gx(-5.3), GO], [gx(5.3), GO], "axis") + Ln([GO, gy(-5.3)], [GO, gy(5.3)], "axis");
+  s += `<polygon class="arrow" points="${gx(5.6)},${GO} ${gx(5.25)},${GO - 4} ${gx(5.25)},${GO + 4}"/>`
+     + `<polygon class="arrow" points="${GO},${gy(5.6)} ${GO - 4},${gy(5.25)} ${GO + 4},${gy(5.25)}"/>`;
+  s += T([gx(5.5), GO + 13], "x", "small") + T([GO + 12, gy(5.5)], "y", "small");
+  for (let i = -4; i <= 4; i++) if (i) s += T([gx(i), GO + 11], f(i), "small") + T([GO - 11, gy(i)], f(i), "small");
+  s += T([GO - 8, GO + 11], "0", "small");
+  segs.forEach(([a, b]) => { s += Ln([gx(a[0]), gy(a[1])], [gx(b[0]), gy(b[1])], "hl"); });
+  points.forEach(([x, y, name]) => { s += Dot([gx(x), gy(y)]) + T([gx(x) + 9, gy(y) - 10], name, "pt"); });
+  return svgFig(s, 265, 265);
+}
+// Slumpar en punkt med x, y skilda från 0 och x ≠ ±y, så att alla felalternativ blir olika
+function gridPoint() {
+  let x, y;
+  do { x = ri(-4, 4); y = ri(-4, 4); } while (!x || !y || Math.abs(x) === Math.abs(y));
+  return [x, y];
+}
+const walk = (x, y) => `${Math.abs(x)} steg ${x > 0 ? "åt höger" : "åt vänster"} och ${Math.abs(y)} steg ${y > 0 ? "uppåt" : "nedåt"}`;
+const COORD_FACTS = [
+  ["Vad kallas den vågräta axeln?", "x-axeln", ["x-axeln", "y-axeln", "origo", "tallinjen"]],
+  ["Vad kallas den lodräta axeln?", "y-axeln", ["x-axeln", "y-axeln", "origo", "tallinjen"]],
+  ["Vad kallas punkten där axlarna skär varandra?", "origo", ["origo", "x-axeln", "medelpunkt", "vinkelspets"]],
+  ["Vilka koordinater har origo?", "(0, 0)", ["(0, 0)", "(1, 1)", "(0, 1)", "(1, 0)"]],
+  ["Hur skriver man punkten med x = 0,5 och y = 3,5?", "(0,5; 3,5)", ["(0,5; 3,5)", "(0,5, 3,5)", "(3,5; 0,5)", "(05; 35)"]],
+  ["Vad kallas de gemensamma punkterna där två figurer skär varandra?", "skärningspunkter", ["skärningspunkter", "koordinater", "origo", "ändpunkter"]],
+  ["I koordinaterna (x, y) – vilken koordinat skrivs först?", "x-koordinaten", ["x-koordinaten", "y-koordinaten", "den största", "den minsta"]],
+  ["Hur står axlarna i ett koordinatsystem mot varandra?", "vinkelräta", ["vinkelräta", "parallella", "i 45° vinkel", "de skär aldrig varandra"]],
+];
+// En sträcka AB med heltalskoordinater som skär den valda axeln i en heltalspunkt (inte origo)
+function crossingSeg(axis) {
+  const [i, j] = axis === "x" ? [1, 0] : [0, 1];
+  for (;;) {
+    const A = [ri(-4, 4), ri(-4, 4)], B = [ri(-4, 4), ri(-4, 4)];
+    if (A[i] * B[i] >= 0) continue;
+    const c = A[j] + (-A[i] / (B[i] - A[i])) * (B[j] - A[j]);
+    if (Math.abs(c - Math.round(c)) > 1e-9 || Math.round(c) === 0) continue;
+    return { A, B, c: Math.round(c) };
+  }
+}
+const GEO3 = [
+  { topic: "Läsa av koordinater", make() {
+    const [x, y] = gridPoint(), ans = coord(x, y);
+    return mcq(gridFig([[x, y, "A"]]), "Vilka koordinater har punkten A?", ans,
+      [ans, coord(y, x), coord(-x, y), coord(x, -y)].filter((o, i, a) => a.indexOf(o) === i),
+      `Gå från origo ${walk(x, y)}. Punkten är A${ans}: x-koordinaten skrivs först.`);
+  } },
+  { topic: "Hitta punkten", make() {
+    const [x, y] = gridPoint(), names = shuffle(["A", "B", "C", "D"]);
+    const pts = [[x, y], [y, x], [-x, y], [x, -y]].map((q, i) => [...q, names[i]]);
+    return mcq(gridFig(pts), `Vilken punkt har koordinaterna ${coord(x, y)}?`, names[0], names,
+      `Gå från origo ${walk(x, y)}: där ligger punkten <b>${names[0]}</b>.`);
+  } },
+  { topic: "Begrepp i koordinatsystemet", make() {
+    const [text, ans, opts] = pick(COORD_FACTS);
+    return mcq("", text, ans, opts, `Rätt svar: <b>${ans}</b>. Den vågräta axeln heter x-axeln, den lodräta y-axeln och de skär varandra i origo (0, 0).`);
+  } },
+  { topic: "Gå från origo", make() {
+    const [x, y] = gridPoint(), ans = coord(x, y);
+    return mcq("", `Du startar i origo och går ${walk(x, y)}. Vilka koordinater har punkten där du hamnar?`, ans,
+      [ans, coord(y, x), coord(-x, y), coord(x, -y)], `Höger/vänster är x (vänster = negativt), upp/ned är y (ned = negativt): ${ans}.`);
+  } },
+  { topic: "Skärning med x-axeln", make() {
+    const { A, B, c } = crossingSeg("x");
+    return mcq(gridFig([[...A, "A"], [...B, "B"]], [[A, B]]), "I vilken punkt skär sträckan AB x-axeln?", coord(c, 0),
+      [coord(c, 0), coord(0, c), coord(c + 1, 0), coord(c - 1, 0)],
+      `På x-axeln är y-koordinaten alltid 0. Sträckan korsar x-axeln vid x = ${f(c)}, alltså i punkten ${coord(c, 0)}.`);
+  } },
+  { topic: "Skärning med y-axeln", make() {
+    const { A, B, c } = crossingSeg("y");
+    return mcq(gridFig([[...A, "A"], [...B, "B"]], [[A, B]]), "I vilken punkt skär sträckan AB y-axeln?", coord(0, c),
+      [coord(0, c), coord(c, 0), coord(0, c + 1), coord(0, c - 1)],
+      `På y-axeln är x-koordinaten alltid 0. Sträckan korsar y-axeln vid y = ${f(c)}, alltså i punkten ${coord(0, c)}.`);
+  } },
+  { topic: "Punkter på axlarna", make() {
+    const k = ri(1, 4) * pick([1, -1]), onY = Math.random() < 0.5;
+    const ans = onY ? coord(0, k) : coord(k, 0);
+    return mcq("", `Vilken av punkterna ligger på <b>${onY ? "y" : "x"}-axeln</b>?`, ans,
+      [coord(0, k), coord(k, 0), coord(k, k), coord(-k, k)],
+      onY ? "På y-axeln är x-koordinaten 0, alltså punkter som (0, något)." : "På x-axeln är y-koordinaten 0, alltså punkter som (något, 0).");
+  } },
+];
+
+// ===== Kapitel 5: Vinkel =====
+const ANGLE_CLASSES = {
+  "nollvinkel": ["exakt 0°", () => 0],
+  "spetsig vinkel": ["större än 0° men mindre än 90°", () => ri(2, 17) * 5],
+  "rät vinkel": ["exakt 90°", () => 90],
+  "trubbig vinkel": ["större än 90° men mindre än 180°", () => ri(19, 35) * 5],
+  "rak vinkel": ["exakt 180°", () => 180],
+  "konvex vinkel": ["större än 180° men mindre än 360°", () => ri(38, 70) * 5],
+  "full vinkel": ["exakt 360°", () => 360],
+};
+// En vinkel med vinkelspetsen i mitten, vriden slumpvis
+function angleFig(deg) {
+  const v = [160, 108], a0 = pick([0, 0, 15, 30, 150, 200]), r1 = add(v, dirS(a0), 92);
+  let s = Ln(v, r1);
+  if (deg > 0 && deg < 360) s += Ln(v, add(v, dirS(a0 + deg), 92));
+  if (deg === 90) s += rightMark(v, r1, add(v, dirS(a0 + 90), 10), 16);
+  else if (deg > 0) s += arcDeg(v, a0, deg, deg > 180 ? 20 : 28);
+  return svgFig(s + Dot(v));
+}
+// Vinkel med tre namngivna punkter. Höger vinkelben är det som ligger åt höger när man står i spetsen och tittar in i vinkeln.
+function namedAngle() {
+  const [V, R, L] = shuffle("ABCDEKLMNPRST".split("")).slice(0, 3);
+  const a0 = ri(0, 23) * 15, span = ri(5, 12) * 10, v = [160, 105];
+  const pR = add(v, dirS(a0), 70), pL = add(v, dirS(a0 + span), 70);
+  const fig = svgFig(Ln(v, add(v, dirS(a0), 95)) + Ln(v, add(v, dirS(a0 + span), 95)) + arcDeg(v, a0, span, 24)
+    + Dot(v) + Dot(pR) + Dot(pL) + T(add(v, dirS(a0 + span / 2 + 180), 18), V, "pt")
+    + T(add(pR, dirS(a0 - 90), 15), R, "pt") + T(add(pL, dirS(a0 + span + 90), 15), L, "pt"));
+  return { V, R, L, fig };
+}
+const GREEK = [["α", "alfa"], ["β", "beta"], ["γ", "gamma"], ["δ", "delta"]];
+const GEO5 = [
+  { topic: "Vinklarnas namn (bild)", make() {
+    const kinds = Object.keys(ANGLE_CLASSES), kind = pick(kinds), [range, deg] = ANGLE_CLASSES[kind], d = deg();
+    return mcq(angleFig(d), "Vad kallas vinkeln som är markerad?", kind, mcOpts(kind, kinds),
+      `Vinkeln är ${d}°. En <b>${kind}</b> är ${range}.`);
+  } },
+  { topic: "Vinklarnas namn (grader)", make() {
+    const kinds = Object.keys(ANGLE_CLASSES), kind = pick(kinds), [range, deg] = ANGLE_CLASSES[kind], d = deg();
+    return mcq("", `En vinkel är <b>${d}°</b>. Vad kallas den?`, kind, mcOpts(kind, kinds), `En <b>${kind}</b> är ${range}.`);
+  } },
+  { topic: "Konkava och konvexa vinklar", make() {
+    const sm = ri(2, 34) * 5, big = ri(38, 70) * 5;
+    if (Math.random() < 0.5)
+      return mcq("", "Vilken av vinklarna är en <b>konkav</b> vinkel?", `${sm}°`, [`${sm}°`, "180°", `${big}°`, "360°"],
+        "En konkav vinkel är större än 0° men mindre än 180°. Spetsiga, räta och trubbiga vinklar är alltså konkava.");
+    return mcq("", "Vilken av vinklarna är en <b>konvex</b> vinkel?", `${big}°`, [`${sm}°`, "180°", `${big}°`, "360°"],
+      "En konvex vinkel är större än 180° men mindre än 360°.");
+  } },
+  { topic: "Vinkelspets och vinkelben", make() {
+    const { V, R, L, fig } = namedAngle();
+    return pick([
+      () => mcq(fig, `Vad kallas punkten ${V}?`, "vinkelspets", ["vinkelspets", "vinkelben", "medelpunkt", "origo"],
+        "Punkten där strålarna möts kallas <b>vinkelspets</b>."),
+      () => mcq(fig, "Vad kallas de två strålarna som bildar vinkeln?", "vinkelben", ["vinkelben", "vinkelspetsar", "diametrar", "axlar"],
+        "Strålarna kallas <b>vinkelben</b>."),
+      () => mcq(fig, "Vilken punkt ligger på det <b>högra</b> vinkelbenet?", R, [R, L, V],
+        `Stå i vinkelspetsen ${V} och titta in i vinkeln: på högra handens sida ligger <b>${R}</b>.`),
+      () => mcq(fig, "Vilken punkt ligger på det <b>vänstra</b> vinkelbenet?", L, [R, L, V],
+        `Stå i vinkelspetsen ${V} och titta in i vinkeln: på vänstra handens sida ligger <b>${L}</b>.`),
+    ])();
+  } },
+  { topic: "Namnge vinklar", make() {
+    const { V, R, L, fig } = namedAngle();
+    if (Math.random() < 0.6)
+      return mcq(fig, "Vad heter vinkeln om du namnger den med <b>tre punkter</b>?", `∢${R}${V}${L}`,
+        [`∢${R}${V}${L}`, `∢${L}${V}${R}`, `∢${V}${R}${L}`, `∢${R}${L}${V}`],
+        `Först punkten på höger vinkelben (${R}), sedan vinkelspetsen (${V}) i mitten och sist punkten på vänster vinkelben (${L}): <b>∢${R}${V}${L}</b>.`);
+    return mcq(fig, "Vad heter vinkeln om du namnger den med <b>vinkelspetsen</b>?", `∢${V}`, [`∢${V}`, `∢${R}`, `∢${L}`, `∢${R}${L}`],
+      `Vinkelspetsen är ${V}, så vinkeln heter <b>∢${V}</b>.`);
+  } },
+  { topic: "Grekiska bokstäver", make() {
+    const [sym, name] = pick(GREEK);
+    if (Math.random() < 0.5)
+      return mcq("", `Vad heter den grekiska bokstaven <b style="font-size:1.4em">${sym}</b>?`, name, GREEK.map(g => g[1]),
+        `${sym} heter <b>${name}</b>. Vi använder ofta α, β, γ och δ för att namnge vinklar.`);
+    return mcq("", `Vilken grekisk bokstav heter <b>${name}</b>?`, sym, GREEK.map(g => g[0]), `<b>${name}</b> skrivs ${sym}.`);
+  } },
+  { topic: "Full vinkel: 360°", make() {
+    const g = ri(3, 30) * 5, a0 = ri(0, 7) * 45, v = [160, 108];
+    const fig = svgFig(Ln(v, add(v, dirS(a0), 95)) + Ln(v, add(v, dirS(a0 + g), 95))
+      + arcDeg(v, a0, g, 30) + labDeg(v, a0, g, `${g}°`) + arcDeg(v, a0 + g, 360 - g, 18) + labDeg(v, a0 + g, 360 - g, "α", "q") + Dot(v));
+    return numq("Vinklar", fig, "Hur stor är vinkeln α (i grader)?", 360 - g,
+      `En full vinkel är 360°. Vi drar bort ${g}°: α = 360° − ${g}° = ${360 - g}°`);
+  } },
+  { topic: "Lika stora vinklar runt en punkt", make() {
+    const X = ri(11, 30) * 10, b = (360 - X) / 2, a0 = ri(0, 7) * 45, v = [160, 108];
+    const fig = svgFig([a0, a0 + X, a0 + X + b].map(a => Ln(v, add(v, dirS(a), 95))).join("")
+      + arcDeg(v, a0, X, 20) + labDeg(v, a0, X, `${X}°`)
+      + arcDeg(v, a0 + X, b, 30) + labDeg(v, a0 + X, b, "β", "q") + arcDeg(v, a0 + X + b, b, 30) + labDeg(v, a0 + X + b, b, "β", "q") + Dot(v));
+    return numq("Vinklar", fig, "Vinklarna runt punkten är tillsammans en full vinkel. Båda vinklarna som heter β är lika stora. Hur stor är β (i grader)?", b,
+      `Först 360° − ${X}° = ${360 - X}°. Det delas lika på två vinklar: β = ${360 - X}° / 2 = ${b}°`);
+  } },
+  { topic: "Vinklar längs en rak linje", make() {
+    const deg = ri(7, 29) * 5, givenRight = Math.random() < 0.5;
+    const left = [25, 165], right = [295, 165], v = [160, 165];
+    const b = add(v, dirS(deg), 120);
+    const fig = svgFig(Ln(left, right) + Ln(v, b) + arc(v, right, b, 24) + arc(v, b, left, 30)
+      + angleLabel(v, right, b, givenRight ? `${deg}°` : "?", givenRight ? "" : "q")
+      + angleLabel(v, b, left, givenRight ? "?" : `${180 - deg}°`, givenRight ? "q" : "") + Dot(v));
+    const given = givenRight ? deg : 180 - deg;
+    return numq("Vinklar", fig, "En stråle utgår från en rak linje. Hur stor är vinkeln som är markerad med <b>?</b> (i grader)?", 180 - given,
+      `En rak vinkel är 180°, så de två vinklarna är 180° tillsammans: 180° − ${given}° = ${180 - given}°`);
+  } },
+];
+
+// ---------- Del 4: Avrundning och jämförpris ----------
+// [vad vi avrundar till, sista siffran vi behåller, första utelämnade siffran]
+const PLACES = { 10: ["tiotal", "tiotalssiffran", "entalssiffran"], 100: ["hundratal", "hundratalssiffran", "tiotalssiffran"],
+                 1000: ["tusental", "tusentalssiffran", "hundratalssiffran"] };
+const nb = n => grp(String(n));
+const firstOmitted = (n, p) => Math.floor(n / (p / 10)) % 10;
+function roundInt(p, carry = false) {
+  // carry: siffran vi behåller är 9 och avrundas uppåt, så det slår över till nästa siffra
+  const n = carry
+    ? ri(1, p === 1000 ? 9 : 99) * 10 * p + 9 * p + ri(5, 9) * (p / 10) + ri(0, p / 10 - 1)
+    : ri(1000, 99999);
+  const r = Math.round(n / p) * p, d = firstOmitted(n, p), [place, , firstName] = PLACES[p], up = d >= 5;
+  return numq("Avrundning", "", `Avrunda <b>${nb(n)}</b> till närmaste <b>${place}</b>.`, r,
+    `Den första utelämnade siffran är ${firstName} <b>${d}</b>, så vi avrundar ${up ? "uppåt" : "nedåt"}`
+    + (carry ? ". Siffran 9 kan inte bli större, så den blir 0 och siffran framför ökar med 1 i stället" : "")
+    + `: ${nb(n)} ≈ ${nb(r)}. De utelämnade siffrorna blir nollor.`);
+}
+const d3 = m => (m / 1000).toFixed(3).replace(".", ",");
+const money = c => (c / 100).toFixed(2).replace(".", ",");
+const PRODUCTS = [["ost", "g", "kg"], ["kaffe", "g", "kg"], ["sylt", "g", "kg"], ["godis", "g", "kg"], ["juice", "ml", "liter"], ["schampo", "ml", "liter"]];
+const SIZES = [200, 250, 400, 500, 750];
+// Jämförpriset i cent är en multipel av 20, så att priset för alla förpackningsstorlekar blir hela cent
+const unitPrice = () => ri(10, 90) * 20;
+const AVR = [
+  { topic: "Första utelämnade siffran", make() {
+    const n = ri(10000, 99999), p = pick([10, 100, 1000]), d = String(firstOmitted(n, p)), [place, kept, firstName] = PLACES[p];
+    const digits = [...new Set(String(n).split(""))];
+    const pool = digits.length >= 4 ? digits : [...new Set([...digits, "0", "1", "5", "9"])];
+    return mcq("", `Vi avrundar ${nb(n)} till närmaste ${place}. Vilken är den <b>första utelämnade siffran</b>?`, d, mcOpts(d, pool),
+      `Vi behåller siffrorna till och med ${kept}. Den första siffran som lämnas bort är ${firstName}: <b>${d}</b>.`);
+  } },
+  { topic: "Uppåt eller nedåt?", make() {
+    const n = ri(1000, 99999), p = pick([10, 100, 1000]), d = firstOmitted(n, p), up = d >= 5;
+    return mcq("", `Avrundar man ${nb(n)} <b>uppåt</b> eller <b>nedåt</b> till närmaste ${PLACES[p][0]}?`, up ? "uppåt" : "nedåt", ["uppåt", "nedåt"],
+      `Den första utelämnade siffran är ${d}. 0–4 betyder nedåt och 5–9 uppåt, så det blir <b>${up ? "uppåt" : "nedåt"}</b>: ${nb(n)} ≈ ${nb(Math.round(n / p) * p)}.`);
+  } },
+  { topic: "Avrunda till tiotal", make: () => roundInt(10) },
+  { topic: "Avrunda till hundratal", make: () => roundInt(100) },
+  { topic: "Avrunda till tusental", make: () => roundInt(1000) },
+  { topic: "Avrundning när 9 slår över", make: () => roundInt(pick([10, 100]), true) },
+  { topic: "Decimaltal till heltal", make() {
+    const m = ri(1001, 49999), r = Math.round(m / 1000), d = Math.floor(m / 100) % 10;
+    return numq("Avrundning", "", `Avrunda <b>${d3(m)}</b> till närmaste <b>heltal</b>.`, r,
+      `Den första utelämnade siffran är tiondelssiffran <b>${d}</b>, så vi avrundar ${d >= 5 ? "uppåt" : "nedåt"}: ${d3(m)} ≈ ${r}`);
+  } },
+  { topic: "Decimaltal till en decimal", make() {
+    const m = ri(1001, 49999), r = Math.round(m / 100) / 10, d = Math.floor(m / 10) % 10;
+    return numq("Avrundning", "", `Avrunda <b>${d3(m)}</b> till <b>en decimal</b> (närmaste tiondel).`, r,
+      `Den första utelämnade siffran är hundradelssiffran <b>${d}</b>, så vi avrundar ${d >= 5 ? "uppåt" : "nedåt"}: ${d3(m)} ≈ ${fd(r)}`, true);
+  } },
+  { topic: "Tecknet ≈", make() {
+    if (Math.random() < 0.5)
+      return mcq("", "Vad betyder tecknet <b>≈</b>?", "ungefär lika med", ["ungefär lika med", "exakt lika med", "större än", "mindre än"],
+        "≈ läser vi som <b>ungefär lika med</b>. Det visar att ett tal är avrundat, alltså ett närmevärde.");
+    return mcq("", "Vad kallas ett avrundat värde?", "närmevärde", ["närmevärde", "exakt värde", "medelvärde", "jämförpris"],
+      "När ett tal avrundas får vi ett <b>närmevärde</b>.");
+  } },
+  { topic: "Räkna ut jämförpris", make() {
+    const [name, u, big] = pick(PRODUCTS), size = pick(SIZES), K = unitPrice(), price = K * size / 1000;
+    return numq("Jämförpris", "", `En förpackning ${name} på ${size} ${u} kostar ${money(price)} €. Vad är jämförpriset i € per ${big}?`, K / 100,
+      `Jämförpriset är vad 1 ${big} (1000 ${u}) skulle kosta. ${size} ${u} = ${fd(size / 1000)} ${big}, så ${money(price)} € / ${fd(size / 1000)} = <b>${money(K)} € per ${big}</b>.`, true);
+  } },
+  { topic: "Vilket är billigast?", make() {
+    const [name, u, big] = pick(PRODUCTS), [s1, s2] = shuffle(SIZES).slice(0, 2);
+    let k1, k2;
+    do { k1 = unitPrice(); k2 = unitPrice(); } while (Math.abs(k1 - k2) < 60);
+    const o1 = `${s1} ${u} för ${money(k1 * s1 / 1000)} €`, o2 = `${s2} ${u} för ${money(k2 * s2 / 1000)} €`;
+    return mcq("", `Vilken förpackning ${name} är billigast räknat per ${big} (lägst jämförpris)?`, k1 < k2 ? o1 : o2, [o1, o2],
+      `Jämförpriser: ${o1} ger ${money(k1)} € per ${big}, och ${o2} ger ${money(k2)} € per ${big}. Lägst jämförpris är billigast, även om förpackningen kostar mer.`);
+  } },
+];
+
 // Fel svar: samma sak kommer tillbaka (med nya tal) efter så här många andra frågor
 const RETRY_AFTER = 3;
+
+// Ett spel byggt av en lista med frågemallar: en omgång tar varje mall en gång
+const topicGame = list => ({
+  deck: () => shuffle(list.map((t, i) => ({ i, topic: t.topic }))),
+  question: task => list[task.i].make(),
+});
 
 // ---------- Gränssnitt ----------
 if (typeof document !== "undefined") {
@@ -309,61 +1025,172 @@ if (typeof document !== "undefined") {
   // { id, queue, total, done, firstTry, missed, task, q, answered }
   let game = null;
 
-  const deckFor = id => (id === "del1" ? deck1() : deck2());
+  const GAMES = {
+    del1: { name: "Räknesätten", title: "Del 1: Räknesätten", icon: "➕", deck: deck1, question: question1,
+            desc: "Addition, subtraktion, multiplikation, division – och vad talen och svaren heter.",
+            learn: () => `<div class="card"><table class="ops">
+              <tr><th>Räknesätt</th><th>Så ser det ut</th><th>Talen</th><th>Svaret</th></tr>
+              <tr><td>Addition</td><td>3 + 4 = 7</td><td>term + term</td><td><b>summa</b></td></tr>
+              <tr><td>Subtraktion</td><td>9 − 4 = 5</td><td>term − term</td><td><b>differens</b></td></tr>
+              <tr><td>Multiplikation</td><td>3 · 4 = 12</td><td>faktor · faktor</td><td><b>produkt</b></td></tr>
+              <tr><td>Division</td><td>12 / 4 = 3</td><td>täljare / nämnare</td><td><b>kvot</b></td></tr>
+            </table></div>` },
+    del2: { name: "Klurig textmatte", title: "Del 2: Klurig textmatte", icon: "🧩", deck: deck2, question: question2, signed: true,
+            desc: "Textuppgifter med heltal, negativa tal, parenteser och absolutbelopp." },
+    g1: { parent: "geo", name: "Grundbegrepp", title: "Kapitel 1: Grundbegrepp", icon: "✏️", ...topicGame(GEO1),
+          desc: "Punkt, kurva, linje, stråle, sträcka, polygon och plan – och plana figurer eller kroppar.",
+          learn: () => `<div class="card"><table>
+            <tr><td><b>punkt</b></td><td>har en position men ingen längd, bredd eller höjd</td></tr>
+            <tr><td><b>kurva</b></td><td>fås när en punkt förflyttas, kan vara öppen eller sluten</td></tr>
+            <tr><td><b>linje</b></td><td>rak, utan början och slut, oändligt lång</td></tr>
+            <tr><td><b>stråle</b></td><td>rak, med <i>en</i> ändpunkt, oändligt lång åt andra hållet</td></tr>
+            <tr><td><b>sträcka</b></td><td>rak, mellan <i>två</i> ändpunkter, har en längd som kan mätas</td></tr>
+            <tr><td><b>polygon</b></td><td>flera sträckor som sitter ihop i ändpunkterna, öppen eller sluten</td></tr>
+            <tr><td><b>plan</b></td><td>en tvådimensionell yta som är oändligt stor</td></tr>
+          </table></div>
+          <div class="card">${straightFig("stråle")}<p class="hint" style="text-align:center">Strålen CD: den börjar i C. Den streckade delen visar att den fortsätter hur långt som helst.</p>
+          <p class="hint">Plana figurer är platta (t.ex. triangel, cirkel). Kroppar har också djup (t.ex. kub, cylinder).</p></div>` },
+    g2: { parent: "geo", name: "Cirkel", title: "Kapitel 2: Cirkel", icon: "⭕", ...topicGame(GEO2),
+          desc: "Medelpunkt, radie, diameter, korda och periferi.",
+          learn: () => `<div class="card">${circleLettersFig()}<ul class="tips">
+            <li><b>Medelpunkt</b> (O): mitten. Cirkeln namnges efter den: cirkeln O.</li>
+            <li><b>Radie</b> (OP): från medelpunkten till periferin. Bokstaven <b>r</b>.</li>
+            <li><b>Diameter</b> (AB): genom medelpunkten, lika lång som två radier. Bokstaven <b>d</b>.</li>
+            <li><b>Korda</b> (MN): en sträcka mellan två punkter på periferin.</li>
+            <li><b>Periferi</b>: kurvan runt cirkeln. Omkretsen betecknas <b>p</b>.</li>
+            <li>d = 2 · r och r = d / 2</li></ul></div>` },
+    g3: { parent: "geo", name: "Koordinatsystem", title: "Kapitel 3: Koordinatsystem", icon: "📍", ...topicGame(GEO3),
+          desc: "x-axeln, y-axeln, origo, koordinater och skärningspunkter.",
+          learn: () => `<div class="card">${gridFig([[2, 3, "A"], [-4, 2, "B"]])}<ul class="tips">
+            <li>Den vågräta axeln är <b>x-axeln</b>, den lodräta är <b>y-axeln</b>. De är vinkelräta.</li>
+            <li>Axlarna skär varandra i <b>origo</b>, som har koordinaterna (0, 0).</li>
+            <li>En punkt skrivs (x, y): A(2, 3) får du genom att gå 2 steg åt höger och 3 steg uppåt från origo.</li>
+            <li>B(−4, 2): 4 steg åt vänster (negativt) och 2 steg uppåt.</li>
+            <li>Med decimaltal används semikolon: (0,5; 3,5).</li>
+            <li>Gemensamma punkter för två figurer kallas <b>skärningspunkter</b>. På x-axeln är y = 0, på y-axeln är x = 0.</li></ul></div>` },
+    g5: { parent: "geo", name: "Vinkel", title: "Kapitel 5: Vinkel", icon: "📐", ...topicGame(GEO5),
+          desc: "Vinkelspets och vinkelben, namngivning med ∢ och grekiska bokstäver, klassificering och 360°.",
+          learn: () => `<div class="card"><h3>Delar och namn</h3><ul class="tips">
+            <li>Strålarnas gemensamma ändpunkt är <b>vinkelspetsen</b>, strålarna är <b>vinkelben</b>.</li>
+            <li>Stå i vinkelspetsen och titta in i vinkeln: höger vinkelben är på högra handens sida.</li>
+            <li>Namnge med vinkelspetsen (∢B), med tre punkter (∢CBA: höger ben, spetsen, vänster ben) eller med en grekisk bokstav: α alfa, β beta, γ gamma, δ delta.</li></ul></div>
+            <div class="card"><h3>Klassificering</h3><table>
+            <tr><td>nollvinkel</td><td>0°</td></tr>
+            <tr><td>konkav vinkel</td><td>mellan 0° och 180°, och den delas in i:</td></tr>
+            <tr><td>&nbsp;&nbsp;spetsig vinkel</td><td>mellan 0° och 90°</td></tr>
+            <tr><td>&nbsp;&nbsp;rät vinkel</td><td>90° (ritas med en liten fyrkant)</td></tr>
+            <tr><td>&nbsp;&nbsp;trubbig vinkel</td><td>mellan 90° och 180°</td></tr>
+            <tr><td>rak vinkel</td><td>180°</td></tr>
+            <tr><td>konvex vinkel</td><td>mellan 180° och 360°</td></tr>
+            <tr><td>full vinkel</td><td>360° (ett helt varv)</td></tr>
+            </table><p class="hint">Två vinklar som tillsammans är ett helt varv blir 360°. Två vinklar längs en rak linje blir 180°.</p></div>` },
+    gfig: { parent: "geo", name: "Figurer, omkrets och area", title: "Extra: Figurer, omkrets och area", icon: "🔷", ...topicGame(GFIG),
+            desc: "Trianglar och fyrhörningar, vinkelsumman, omkrets och area – även cirkelns med π.",
+            learn: () => `<div class="card"><h3>Figurer</h3><ul class="tips">
+              <li><b>Kvadrat</b>: fyra lika långa sidor, fyra räta vinklar</li>
+              <li><b>Rektangel</b>: fyra räta vinklar, motstående sidor lika långa</li>
+              <li><b>Parallellogram</b>: två par parallella sidor</li>
+              <li><b>Romb</b>: fyra lika långa sidor (en lutande kvadrat)</li>
+              <li><b>Parallelltrapets</b>: bara ett par parallella sidor</li>
+              <li>Trianglar: <b>liksidig</b> (alla sidor lika), <b>likbent</b> (två sidor lika), <b>rätvinklig</b> (en rät vinkel), <b>oliksidig</b> (alla sidor olika)</li>
+              <li>Vinklarna i en triangel är alltid <b>180°</b> tillsammans.</li>
+            </ul></div>
+            <div class="card"><h3>Omkrets och area</h3><table>
+              <tr><td>Omkrets</td><td>alla sidor tillsammans</td></tr>
+              <tr><td>Rektangel</td><td>A = b · h</td></tr>
+              <tr><td>Parallellogram</td><td>A = b · h (h är höjden, inte den sneda sidan)</td></tr>
+              <tr><td>Triangel</td><td>A = b · h / 2</td></tr>
+              <tr><td>Cirkel</td><td>O = π · d &nbsp; A = π · r · r &nbsp; π ≈ 3,14</td></tr>
+            </table>
+            <p class="hint">b = basen, h = höjden, r = radien, d = diametern. Längder mäts i cm eller m, area i cm² eller m².</p></div>` },
+    avr: { name: "Avrundning och jämförpris", title: "Del 4: Avrundning och jämförpris", icon: "≈", ...topicGame(AVR), isNew: true,
+           desc: "Avrunda heltal och decimaltal, och jämför priser per kilo eller liter.",
+           learn: () => `<div class="card"><h3>Avrundning</h3><ul class="tips">
+             <li>Ett avrundat tal är ett <b>närmevärde</b>. Tecknet ≈ betyder <i>ungefär lika med</i>.</li>
+             <li>Titta på den <b>första utelämnade siffran</b>:
+               0, 1, 2, 3 eller 4 → avrunda <b>nedåt</b> (sista siffran är densamma),
+               5, 6, 7, 8 eller 9 → avrunda <b>uppåt</b> (sista siffran ökar med 1).</li>
+             <li>När vi avrundar heltal blir de utelämnade siffrorna nollor.</li>
+           </ul>
+           <table>
+             <tr><td>till tusental</td><td>42 195 ≈ 42 000</td><td>(1 → nedåt)</td></tr>
+             <tr><td>till hundratal</td><td>42 195 ≈ 42 200</td><td>(9 → uppåt)</td></tr>
+             <tr><td>till tiotal</td><td>42 195 ≈ 42 200</td><td>(5 → uppåt, 9:an slår över)</td></tr>
+           </table></div>
+           <div class="card"><h3>Jämförpris</h3><p style="margin:0">Jämförpriset är vad varan skulle kosta per kilo (eller liter).
+           500 g för 2,40 € blir 2,40 € / 0,5 = 4,80 € per kg. Lägst jämförpris är billigast.</p></div>` },
+  };
+  const GEO_IDS = ["g1", "g2", "g3", "g5", "gfig"];
+
+  const stored = id => { try { return localStorage.getItem("matte-" + id); } catch { return null; } };
   const best = id => {
-    let s = null;
-    try { s = localStorage.getItem("matte-" + id); } catch {}
-    return s === null ? "–" : `${s}/${deckFor(id).length}`;
+    const s = stored(id);
+    return s === null ? "Inte spelat än" : `Bästa resultat: ${s}/${GAMES[id].deck().length} rätt direkt`;
   };
   const saveBest = (id, s) => {
     try { if (s > Number(localStorage.getItem("matte-" + id) || -1)) localStorage.setItem("matte-" + id, s); } catch {}
   };
+  const tile = (onclick, icon, title, desc, extra, isNew) => `
+    <button class="big game" onclick="${onclick}"><i>${icon}</i><div>
+      <b>${title}${isNew ? '<span class="new">Ny!</span>' : ""}</b>
+      <span>${desc}</span><small>${extra}</small></div></button>`;
+  const gameTile = id => { const g = GAMES[id]; return tile(`openGame('${id}')`, g.icon, g.title, g.desc, best(id), g.isNew); };
 
   window.home = function () {
     game = null;
+    const played = GEO_IDS.filter(id => stored(id) !== null).length;
     app.innerHTML = `
       <h1>Mattespelet</h1>
       <p class="sub">Välj ett spel. Svarar du fel kommer en ny fråga om samma sak lite senare.</p>
       <div class="menu">
-        <button class="big" onclick="learn()"><b>Del 1: Räknesätten</b>
-          <span>Addition, subtraktion, multiplikation, division – och vad talen och svaren heter. Alla namn kommer med. Bästa resultat (rätt direkt): ${best("del1")}</span></button>
-        <button class="big" onclick="start('del2')"><b>Del 2: Klurig textmatte</b>
-          <span>Textuppgifter med heltal, parenteser och absolutbelopp. Bästa resultat (rätt direkt): ${best("del2")}</span></button>
+        ${gameTile("del1")}
+        ${gameTile("del2")}
+        ${tile("geoMenu()", "📐", "Del 3: Geometri", "Grundbegrepp, cirkel, koordinatsystem och vinklar – plus figurer, omkrets och area.",
+               `${played} av ${GEO_IDS.length} kapitel spelade`, true)}
+        ${gameTile("avr")}
       </div>`;
   };
 
-  window.learn = function () {
+  window.geoMenu = function () {
+    game = null;
     app.innerHTML = `
       <div class="top"><button onclick="home()">← Meny</button></div>
-      <h2>Läs först: räknesätten</h2>
-      <div class="card"><table>
-        <tr><th>Räknesätt</th><th>Så ser det ut</th><th>Talen</th><th>Svaret</th></tr>
-        <tr><td>Addition</td><td>3 + 4 = 7</td><td>term + term</td><td><b>summa</b></td></tr>
-        <tr><td>Subtraktion</td><td>9 − 4 = 5</td><td>term − term</td><td><b>differens</b></td></tr>
-        <tr><td>Multiplikation</td><td>3 · 4 = 12</td><td>faktor · faktor</td><td><b>produkt</b></td></tr>
-        <tr><td>Division</td><td>12 / 4 = 3</td><td>täljare / nämnare</td><td><b>kvot</b></td></tr>
-      </table></div>
-      <button class="primary" onclick="start('del1')">Jag är redo – spela!</button>`;
+      <h2>Geometri</h2>
+      <p class="sub">Välj ett kapitel. Varje kapitel börjar med en kort genomgång.</p>
+      <div class="menu">${GEO_IDS.map(gameTile).join("")}</div>`;
   };
 
+  window.goBack = id => (GAMES[id] && GAMES[id].parent === "geo" ? geoMenu() : home());
+  window.openGame = id => (GAMES[id].learn ? showLearn(id) : start(id));
+
+  function showLearn(id) {
+    app.innerHTML = `
+      <div class="top"><button onclick="goBack('${id}')">← Meny</button></div>
+      <h2>Läs först: ${GAMES[id].name.toLowerCase()}</h2>
+      ${GAMES[id].learn()}
+      <button class="primary" onclick="start('${id}')">Jag är redo – spela!</button>`;
+    window.scrollTo(0, 0);
+  }
+
   window.start = function (id) {
-    const queue = deckFor(id);
+    const queue = GAMES[id].deck();
     game = { id, queue, total: queue.length, done: 0, firstTry: 0, missed: new Set(), task: null, q: null, answered: false };
     next();
   };
 
   function next() {
     game.task = game.queue.shift();
-    game.q = game.id === "del1" ? question1(game.task) : question2(game.task);
+    game.q = GAMES[game.id].question(game.task);
     game.answered = false;
     render();
+    window.scrollTo(0, 0);
   }
 
   function header() {
     const left = game.queue.length + 1;
     return `
-      <div class="top"><button onclick="home()">← Meny</button>
-        <span>${left} ${left === 1 ? "fråga" : "frågor"} kvar · Rätt direkt: ${game.firstTry}</span></div>
+      <div class="top"><button onclick="goBack('${game.id}')">← Meny</button>
+        <span>${GAMES[game.id].icon} ${left} ${left === 1 ? "fråga" : "frågor"} kvar · Rätt direkt: ${game.firstTry}</span></div>
       <div class="bar"><i style="width:${(game.done / (game.done + left)) * 100}%"></i></div>
       ${game.task.retry ? `<span class="tag">🔁 Ny chans</span>` : ""}`;
   }
@@ -371,27 +1198,31 @@ if (typeof document !== "undefined") {
   function render() {
     const q = game.q;
     if (q.type === "mc") {
-      app.innerHTML = header() + `<div class="card">${q.text}
+      app.innerHTML = header() + `<div class="card">${q.fig || ""}${q.text}
         <div class="options" style="margin-top:16px">
           ${q.options.map((o, i) => `<button data-i="${i}">${o}</button>`).join("")}
         </div><div id="fb"></div></div>`;
       app.querySelectorAll(".options button").forEach(b => b.onclick = () => answerMc(b));
     } else {
+      // Bara textmatten har negativa svar, så bara där behövs ±-knappen
+      const signed = !!GAMES[game.id].signed;
       app.innerHTML = header() + `<div class="card">
         <span class="tag">${q.tag}</span>
-        <p style="margin-top:0">${q.text}</p>
+        ${q.fig || ""}
+        <div class="qtext">${q.text}</div>
         <div class="answer">
-          <button id="sign" aria-label="Byt tecken (plus/minus)">±</button>
-          <input id="inp" inputmode="numeric" pattern="-?[0-9]*" autocomplete="off" placeholder="Ditt svar">
+          ${signed ? `<button id="sign" aria-label="Byt tecken (plus/minus)">±</button>` : ""}
+          <input id="inp" inputmode="${q.dec ? "decimal" : "numeric"}" autocomplete="off" placeholder="Ditt svar">
           <button class="primary" id="go">Svara</button>
         </div>
-        <div class="hint">Negativt svar? Tryck på ± för att få ett minustecken.</div>
+        <div class="hint">${signed ? "Negativt svar? Tryck på ± för att få ett minustecken."
+          : q.dec ? "Svara med decimalkomma om det behövs, t.ex. 12,56." : ""}</div>
         <div id="fb"></div></div>`;
       const inp = document.getElementById("inp");
       inp.focus();
       inp.onkeydown = e => { if (e.key === "Enter") answerNum(); };
       // Telefonens siffertangentbord saknar ofta minustecken, därför en egen ±-knapp
-      document.getElementById("sign").onclick = () => {
+      if (signed) document.getElementById("sign").onclick = () => {
         const v = inp.value.trim().replace(/−/g, "-");
         inp.value = v.startsWith("-") ? v.slice(1) : "-" + v;
         inp.focus();
@@ -436,12 +1267,17 @@ if (typeof document !== "undefined") {
   function answerNum() {
     if (game.answered) return;
     const inp = document.getElementById("inp");
-    const raw = inp.value.trim().replace(/−/g, "-").replace(/\s/g, "");
-    if (!/^-?\d+$/.test(raw)) { inp.focus(); inp.placeholder = "Skriv ett heltal, t.ex. 12 eller -3"; inp.value = ""; return; }
+    const q = game.q;
+    const raw = inp.value.trim().replace(/−/g, "-").replace(/\s/g, "").replace(",", ".");
+    if (!(q.dec ? /^-?\d+(\.\d+)?$/ : /^-?\d+$/).test(raw)) {
+      inp.focus(); inp.value = "";
+      inp.placeholder = q.dec ? "Skriv ett tal, t.ex. 12 eller 12,5" : "Skriv ett heltal, t.ex. 12 eller -3";
+      return;
+    }
     inp.disabled = true;
     document.getElementById("go").disabled = true;
-    const ok = Number(raw) === game.q.answer;
-    finish(ok, ok ? game.q.expl : `Rätt svar är <b>${f(game.q.answer)}</b>.<br>${game.q.expl}`);
+    const ok = Math.abs(Number(raw) - q.answer) < 0.001;
+    finish(ok, ok ? q.expl : `Rätt svar är <b>${fd(q.answer)}</b>.<br>${q.expl}`);
   }
 
   function result() {
@@ -460,14 +1296,14 @@ if (typeof document !== "undefined") {
         ${missed}
         <div style="display:flex; gap:12px; justify-content:center">
           <button class="primary" onclick="start('${id}')">Spela igen</button>
-          <button onclick="home()">Till menyn</button>
+          <button onclick="goBack('${id}')">Till menyn</button>
         </div></div>`;
   }
 
   home();
 }
 
-if (typeof module !== "undefined") module.exports = { deck1, deck2, question1, question2, WORD_PROBLEMS };
+if (typeof module !== "undefined") module.exports = { deck1, deck2, question1, question2, WORD_PROBLEMS, GFIG, GEO1, GEO2, GEO3, GEO5, AVR };
 </script>
 </body>
 </html>
